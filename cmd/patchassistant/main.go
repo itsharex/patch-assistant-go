@@ -290,7 +290,7 @@ func cmdPatch(args []string) error {
 	}
 	for _, entry := range roots {
 		service.RefreshReadmeNode(patchTreeInfo, entry.Node, *readme, st)
-		appTreeInfo.SetPatchDiffInfo("")
+		appTreeInfo.ResetPatchDiffInfo()
 		service.RefreshMappedNode(total, appTreeInfo, patchTreeInfo, entry.Node, opts)
 	}
 

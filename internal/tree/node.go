@@ -147,6 +147,20 @@ type Node struct {
 	// 也可能作为新增项整体放进去。
 	WholeReplace bool
 
+	// SameContent 应用侧节点与它绑定到的补丁节点**内容完全相同**（md5 相等）。
+	//
+	// 只由 service.CreatePatchDiffInfo 在"开启补丁文件比对"且两侧 md5 相等时置位，
+	// 目的不是改语义，而是让界面能把话说圆：这个节点仍然计一次「修改」（打包时
+	// 确实会重写它），但内容一个字节都不会变 —— 不标出来的话，底部「1 修改」
+	// 和「补丁信息」里那句「是同一个文件」会当着用户的面互相打脸。
+	//
+	// 刻意不复用 Type：Type 描述的是补丁对该文件的角色（ADD/MOD/DEL），
+	// 「内容其实没变」是另一个维度的补充说明，混进去会污染匹配结果。
+	//
+	// 生命周期跟着匹配走：refreshMappedNode 开头的清理会把节点重置成 NONE，
+	// cleanMappedNode 顺带把它清回 false，所以它不会跨轮残留。
+	SameContent bool
+
 	// Kind 节点种类
 	Kind Kind
 	// Comment 压缩条目的注释，重打包时要原样写回
@@ -321,6 +335,10 @@ func (n *Node) SetContent(data []byte) {
 	n.Md5 = ""
 	n.Size = SizeUnknown
 	n.edited = true
+	// 「内容相同」是**比对那一刻**的结论，内容一改就不再成立 ——
+	// 留着的话树上会挂着一个"和补丁一样"的小标，而用户刚刚才把它改掉。
+	// 重新匹配时 CreatePatchDiffInfo 会按新内容重判。
+	n.SameContent = false
 }
 
 // Edited 返回内容是否被本会话改过。

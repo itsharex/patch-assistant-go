@@ -95,6 +95,14 @@ func CreatePatchDiffInfo(appTreeInfo *tree.AppTreeInfo, appNode, patchNode *tree
 		return
 	}
 	if appMd5 == patchMd5 {
+		// 打上「内容相同」标记并计数：这个节点照样算一次「修改」（打包时确实
+		// 会重写它），但界面上要能看出这一次覆盖没有任何实际效果 —— 否则
+		// 底部「1 修改」会和这句话互相矛盾（见 tree.Node.SameContent）。
+		// 先看标记再计数：同一轮里若因续匹配重复走到这里，计数只加一次。
+		if !appNode.SameContent {
+			appNode.SameContent = true
+			appTreeInfo.IncrSameContent()
+		}
 		appTreeInfo.AppendPatchDiffInfo(i18n.Tr(opts.LangCode, "app.service.app-pack.diff-file-tip.hash",
 			appNode.Path, patchNode.Path))
 		return

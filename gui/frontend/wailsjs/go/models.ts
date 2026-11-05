@@ -438,6 +438,7 @@ export namespace main {
 	    mapped?: boolean;
 	    edited?: boolean;
 	    wholeReplace?: boolean;
+	    sameContent?: boolean;
 	    menu?: MenuItemView[];
 	
 	    static createFrom(source: any = {}) {
@@ -459,6 +460,7 @@ export namespace main {
 	        this.mapped = source["mapped"];
 	        this.edited = source["edited"];
 	        this.wholeReplace = source["wholeReplace"];
+	        this.sameContent = source["sameContent"];
 	        this.menu = this.convertValues(source["menu"], MenuItemView);
 	    }
 	
@@ -490,6 +492,7 @@ export namespace main {
 	    total: PatchTotal;
 	    settings: Settings;
 	    diffInfo: string;
+	    sameMod?: number;
 	    readmeText: string;
 	    progress: string[];
 	    matched: boolean;
@@ -513,6 +516,7 @@ export namespace main {
 	        this.total = this.convertValues(source["total"], PatchTotal);
 	        this.settings = this.convertValues(source["settings"], Settings);
 	        this.diffInfo = source["diffInfo"];
+	        this.sameMod = source["sameMod"];
 	        this.readmeText = source["readmeText"];
 	        this.progress = source["progress"];
 	        this.matched = source["matched"];

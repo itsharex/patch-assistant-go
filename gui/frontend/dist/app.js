@@ -192,35 +192,54 @@
     row.__dom = dom;
     linksIndexRow(treeKey, dom, row);
 
-    /* 补丁树的行可以拖出去（补丁树 → 应用树）。
-       只有这一个方向：原版 onDragOver 里 `originTree == 目标树` 直接 return，
-       同树内拖动被明确禁止；`目标树 != appTree` 也直接 return，落点必须是
-       应用树。
+    /* 拖拽。有两条路，按树区分：
+       - 补丁树：默认是"拖到左侧应用树"（内部拖拽），按住 Ctrl 才是拖出到资源管理器
+       - 应用树：只有拖出 —— 这棵树里没有内部拖拽的语义
+
+       内部拖拽只有补丁树 → 应用树 一个方向：原版 onDragOver 里
+       `originTree == 目标树` 直接 return，同树内拖动被明确禁止；
+       `目标树 != appTree` 也直接 return，落点必须是应用树。
        **根行也能拖**：它代表"这个包"，拖过去＝把这个 jar/zip 按文件名放进
        目标目录（和从资源管理器拖一个 jar 进去同一条规则）。
        说明文件不拖：它不是要打进包里的内容，后端会拒（原版 isHasReadmeNode
        时整次拖放被拒），给个能拖的手感再弹报错不如干脆不给。
 
-       **要按住一会儿才起拖**（用户 2026-10-28："太容易误触，改成长按才拖"）。
+       拖出交给 Go 侧发起系统拖放（见 dragOut 与 gui/dragout_windows.go）：
+       WebView2 的 HTML5 拖拽带不出磁盘文件。dragstart 里必须 preventDefault，
+       不取消的话 Chromium 会用同一个手势再起一次它自己的拖放循环。
+
+       目录不拖：应用树里拖出目录要先把整棵子树落盘，包大一点就卡在那儿；
+       补丁树里的目录拖到应用树也没有对应语义（原版同样只接受文件/压缩包）。
+
+       **只有补丁树要长按**（用户 2026-10-28："太容易误触，改成长按才拖"）。
+       那棵树上一次普通拖拽＝把节点**映射到应用树**，误触的代价是改了树的
+       绑定关系，所以要拦一道；应用树上拖只有一个含义（拖出去），长按纯属
+       白等 —— 用户 2026-11-05 要"直接拖出来放到桌面"，等 0.3 秒的体验就是
+       "拖不动"，所以应用树按下即可拖。
        为什么不改成"长按到了再把 draggable 设成 true"：Chrome 只在 mousedown
        那一刻判定元素可拖（Blink 的 mouse_down_may_start_drag_），中途改
        draggable 对本次手势无效。所以这里始终可拖，但在 dragstart 里检查
        "按够了没有"，没按够就 preventDefault 取消这次拖拽 —— dragstart 只在
        真的移动时才派发，于是"按住不动 → 够时长 → 再移动"就是长按起拖，
        而"一按就甩"会被挡掉。 */
-    if (treeKey === 'patch' && node.type !== 'readme') {
-      var armed = false;
+    if ((treeKey === 'patch' || treeKey === 'app') &&
+        node.type !== 'readme' && !node.dir) {
+      var needHold = treeKey === 'patch';            // 只有补丁树需要长按
+      var armed = !needHold;                         // 应用树按下就可拖
       var armTimer = null;
       var disarm = function () {
         if (armTimer) { clearTimeout(armTimer); armTimer = null; }
-        armed = false;
+        armed = !needHold;
         row.classList.remove('drag-ready');
       };
       row.draggable = true;
-      /* 长按这件事得说出来，否则谁也不会想到要按住不动 —— 顺手挂在悬停提示里。 */
-      row.title = (row.title || '') + '\n按住约 0.3 秒后拖动，可放到左侧应用树';
+      /* 手感不一样，悬停提示也得跟着不一样 —— 否则用户会去按住等那 0.3 秒。 */
+      row.title = (row.title || '') + (needHold
+        ? '\n拖动可放到左侧应用树；按住 Ctrl 拖动可拖到资源管理器'
+        : '\n直接拖动即可保存到资源管理器或桌面');
       row.addEventListener('mousedown', function (e) {
         if (e.button !== 0) return;        // 只认左键
+        if (!needHold) { armed = true; return; }
         if (armTimer) clearTimeout(armTimer);
         armTimer = setTimeout(function () {
           armTimer = null;
@@ -233,6 +252,14 @@
       row.addEventListener('dragstart', function (e) {
         if (!armed) {                       // 没按够 → 取消，防误触
           e.preventDefault();
+          return;
+        }
+        /* 应用树拖出去天经地义；补丁树得按 Ctrl —— 那棵树的普通拖拽是
+           "放回应用树"，不能让一个手势同时有两种含义。 */
+        if (treeKey === 'app' || e.ctrlKey) {
+          e.preventDefault();               // 浏览器那次拖拽不要了，见上面的注释
+          disarm();
+          dragOut(treeKey, locOf(row));
           return;
         }
         dragFromTreeNode = locOf(row);
@@ -288,6 +315,18 @@
       ed.textContent = '*';
       ed.title = '内容已修改（只在本会话内有效，重新加载会丢弃）';
       name.appendChild(ed);
+    }
+
+    /* 内容相同（见 Go 侧 tree.Node.SameContent）。
+       这一行的底色已经是 t-mod（"会被覆盖"），所以这里只补一句"覆盖了也没变"。
+       放在「已修改」星号之后、README 标签之前：星号说的是"我改过它"，
+       这个是"补丁和它一模一样"，两条都是对名字的注解。 */
+    if (node.sameContent) {
+      var sc = document.createElement('span');
+      sc.className = 'tag-same';
+      sc.textContent = '= 内容相同';
+      sc.title = '仍计一次修改（打包时会重写它），但两边内容完全一致，写回去等于没改';
+      name.appendChild(sc);
     }
 
     /* 被识别为说明文件的那个节点额外打个文字标签。
@@ -1148,6 +1187,22 @@
     $('st-mod').textContent = t.mod;
     $('st-del').textContent = t.del;
 
+    /* 「1 修改（含 1 个内容未变）」—— 见 Go 侧 State.SameMod。
+       这几个文件照样算修改（打包时会重写），但两边字节一样，所以只在后面
+       补一句注脚，不改前面的数字。sameMod 理论上不会超过 mod（每个"内容相同"
+       的节点都是被绑定成 MOD 的文件），取 min 只是兜底，免得旧后端/脏数据
+       把状态栏写成"0 修改（含 3 个内容未变）"这种笑话。 */
+    var sameNote = $('st-mod-note');
+    var sameMod = Math.min(t.mod, s.sameMod || 0);
+    if (sameMod > 0) {
+      sameNote.textContent = '（含 ' + sameMod + ' 个内容未变）';
+      sameNote.title = '这些文件会被重写，但内容与补丁完全一致，等于没改动';
+      sameNote.hidden = false;
+    } else {
+      sameNote.textContent = '';
+      sameNote.hidden = true;
+    }
+
     var a = s.appStats || {}, p = s.patchStats || {};
     $('st-app').textContent = s.appTree
       ? '应用包 ' + a.files + ' 文件 / ' + a.dirs + ' 目录 / ' + a.classes + ' class'
@@ -1827,6 +1882,34 @@
   /* 同时记一下那一行的显示名：根行的定位串是**磁盘路径**，直接甩进提示里
      又长又难认，说"已应用：xxl-job-core-3.6.0.jar"就够了。 */
   var dragFromTreeName = '';
+
+  var dragOutGuardUntil = 0;
+
+  /* 拖出到资源管理器 / 桌面。
+     这里只负责"什么时候开始拖"：真正的系统拖放由 Go 侧发起（DoDragDrop +
+     CF_HDROP，见 gui/dragout_windows.go）。WebView2 的 HTML5 拖拽带不出磁盘
+     文件 —— Chromium 只在数据本身来自磁盘时才往系统数据对象里放 CF_HDROP，
+     页面上 new File() / setData 都变不成文件，所以这条路走不通。
+
+     返回值不用管：DoDragDrop 是模态的，这个 Promise 要等用户松手（或按 Esc）
+     才 resolve，且拖出不改任何东西，不需要回填状态。 */
+  function dragOut(treeKey, loc) {
+    /* 松手那一下 WebView 大概率收不到（鼠标捕获被系统的拖放循环拿走了），
+       它有可能把这次按下-松开当成一次点击。1 秒内把点击吃掉，免得"拖出去"
+       顺带触发展开目录 / 定位跳转。 */
+    dragOutGuardUntil = Date.now() + 1000;
+    call('StartDragOut', treeKey, loc).catch(function (e) {
+      toast('拖出失败：' + errText(e), true);
+    });
+  }
+
+  window.addEventListener('click', function (e) {
+    if (dragOutGuardUntil && Date.now() < dragOutGuardUntil) {
+      dragOutGuardUntil = 0;
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
 
   function showDropFile(paths) {
     dropFiles = (paths || []).map(function (p) {

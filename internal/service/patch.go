@@ -672,6 +672,10 @@ func MappedModNodeWithType(total *tree.TotalInfo, appTreeInfo *tree.AppTreeInfo,
 		CleanMappedNode(total, appNode, true)
 	}
 	tree.MappedNode(total, appNode, patchNode, constant.TreeNodeTypeMod)
+	// 先假设"内容有变化"，再由 CreatePatchDiffInfo 在 md5 相等时改判。
+	// 不能只依赖上一轮的清理：自定义根的遍历顺序固定，但同一节点在本轮里
+	// 可能先绑到一个不同的补丁节点、再被重新绑定，标记必须跟着重算。
+	appNode.SameContent = false
 	CreatePatchDiffInfo(appTreeInfo, appNode, patchNode, opts)
 	MappedInnerClassNode(total, appTreeInfo, appNode, patchNode, opts)
 }

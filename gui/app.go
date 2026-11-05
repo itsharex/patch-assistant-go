@@ -194,6 +194,10 @@ func (a *App) langCode() string { return a.lang }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	// 拖出用的临时文件：先把上一次进程残留清掉（正常退出时 shutdown 会删，
+	// 但崩溃 / 强杀留下的只能等下一次启动来收）。
+	CleanupDragTemp()
+	resetDragLog()
 	// 启动目标的实际加载收口到 GetState（见 ensureStartup 的说明）：前端
 	// init() 第一次 GetState 会同步把它打开完再返回，避免与 OnStartup 竞态。
 	// 这里仍走一次 ensureStartup，保证即便有别的入口先碰 GetState 也只加载一次。
@@ -247,6 +251,13 @@ type NodeView struct {
 	// mapped 为假，说明**标记了但没在应用树里找到目标**，前端标成警示色 ——
 	// 这是用户唯一能发现"这个名字认不出来"的线索。
 	WholeReplace bool `json:"wholeReplace,omitempty"`
+
+	// SameContent 表示这一行虽然被补丁绑定并计作「修改」，但两边内容
+	// （md5）完全一样 —— 打上去等于没打。见 tree.Node.SameContent。
+	//
+	// 前端在名字后面挂一个「= 内容相同」的小标：它和 T-MOD 的底色不冲突，
+	// 底色说"这个位置会被覆盖"，小标说"覆盖了也没变化"，两句话各有各的位置。
+	SameContent bool `json:"sameContent,omitempty"`
 
 	// Menu 是右键菜单的完整内容（两棵树都会填）。
 	Menu []*MenuItemView `json:"menu,omitempty"`
@@ -363,6 +374,13 @@ type State struct {
 	Total      PatchTotal `json:"total"`
 	Settings   Settings   `json:"settings"`
 	DiffInfo   string     `json:"diffInfo"`
+	// SameMod 是本轮"绑定了但两边内容一模一样"的文件数，用来给底部那句
+	// 「N 修改」补一个注脚（显示成「1 修改（含 1 个内容未变）」）。
+	//
+	// 它只是说明，**不参与**任何判定：Mod 该是几还是几，「执行打补丁」的
+	// 可用性、打包时重不重写这个文件，全都只看 Total —— 所以这个数字再大
+	// 也不会改变产出（见 tree.AppTreeInfo.SameContentTotal）。
+	SameMod int `json:"sameMod,omitempty"`
 	// ReadmeText 是补丁包说明文件的正文（多个自定义根时按根拼接）。
 	//
 	// 对应 Java PatchTreeInfo.getReadmeText()。原版把它显示在首页底部的
@@ -1618,6 +1636,9 @@ func (a *App) ReplaceNodeContent(side string, path string, srcPath string) (*Sta
 	n.Md5 = ""
 	n.Size = tree.SizeUnknown
 	n.SetEdited(true)
+	// 内容已经换了，「和补丁内容相同」那个结论随之作废 —— 否则树上还挂着
+	// 「= 内容相同」的小标，而实际上它刚刚被换成了别的字节。
+	n.SameContent = false
 	return a.state(), nil
 }
 
@@ -3372,7 +3393,9 @@ func (a *App) refreshRoot(rootNode *tree.Node, st service.Step, withReadme bool)
 		service.RefreshReadmeNode(a.patchTreeInfo, rootNode, a.settings.ReadmeFile, st)
 	}
 	if a.appTreeInfo != nil {
-		a.appTreeInfo.SetPatchDiffInfo("")
+		// 清「补丁信息」正文的同时把「内容相同」计数也归零 —— 只清文本的话，
+		// 换一个补丁包重新匹配后数字会在旧值上继续累加。
+		a.appTreeInfo.ResetPatchDiffInfo()
 	}
 	service.RefreshMappedNode(a.total, a.appTreeInfo, a.patchTreeInfo, rootNode, a.patchOptions(st))
 }
@@ -3519,6 +3542,7 @@ func (a *App) state() *State {
 		s.AppTree = a.toView(root, nil)
 		s.AppStats = packStats(root)
 		s.DiffInfo = a.appTreeInfo.PatchDiffInfo()
+		s.SameMod = a.appTreeInfo.SameContentTotal()
 		s.ManualDelList = a.collectManualDelList()
 		s.ManualDelPending = a.manualDelPendingNow
 	}
@@ -3680,6 +3704,7 @@ func (a *App) toView(n *tree.Node, parent *tree.Node) *NodeView {
 		Edited:   n.Edited(),
 
 		WholeReplace: n.WholeReplace,
+		SameContent:  n.SameContent,
 	}
 	// 右键菜单两棵树都有。补丁树那套是完整移植的 11 项；
 	// 应用树那套只做了本轮用得上的几项，其余登记在 MIGRATION.md §四。

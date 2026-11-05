@@ -1648,6 +1648,25 @@ body.single-app #pane-app {
   border-color: var(--danger-line);
 }
 
+/* 「内容相同」标签（tree.Node.SameContent）。
+   这一行**仍然计一次「修改」** —— 打包时确实会把它重写进去；但两边 md5 相等，
+   写回去等于没写。做个小标签是为了让底部「1 修改」和「补丁信息」里那句
+   「是同一个文件」不再互相打脸：底色说"这里会被覆盖"，标签说"覆盖了也没变"。
+   和 README / 整体替换同一套尺寸，颜色跟 MOD 走（青蓝），一眼能挂上钩。 */
+.tag-same {
+  flex: none;
+  padding: 1px 6px;
+  font: 10px/14px var(--mono);
+  color: var(--mod);
+  background: var(--mod-bg);
+  border: 1px solid var(--mod);
+  border-radius: var(--r-sm);
+  white-space: nowrap;
+}
+
+/* 状态栏里「N 修改」后面那句注脚，弱化处理 —— 它是解释，不该比数字显眼 */
+.stat-note { color: var(--text-mute); font-size: 11px; }
+
 /* 自定义根节点：它是"这一轮的补丁根"，不是普通目录，得能一眼看出来 */
 .row.t-customRoot .name { color: var(--accent-hi); font-weight: 600; }
 .row.t-customRoot { box-shadow: inset 2px 0 0 var(--accent-hi); }

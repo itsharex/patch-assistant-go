@@ -77,6 +77,8 @@ func main() {
 			WindowIsTranslucent:  false,
 		},
 		OnStartup: app.startup,
+		// 拖出文件用的临时副本在这里清掉（见 dragout.go）。
+		OnShutdown: app.shutdown,
 		Bind: []interface{}{
 			app,
 		},

@@ -102,6 +102,9 @@ func cleanMappedNode(node *Node, filter NodeFilter) {
 	}
 	node.Type = constant.TreeNodeTypeNone
 	node.MappedNode = nil
+	// 「内容相同」是上一轮比对的结论，绑定都没了就作废 —— 留着的话，
+	// 用户换了补丁包再匹配，星号还会挂在早已无关的文件上。
+	node.SameContent = false
 	if !node.IsPatch && (node.Kind == KindVirtual || node.Kind == KindMapped) {
 		RemoveNodeChild(node)
 	}

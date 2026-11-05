@@ -173,6 +173,13 @@ type AppTreeInfo struct {
 	appPackSign *model.AppPackSign
 	// patchDiffInfo 补丁比较信息（多行文本）
 	patchDiffInfo string
+	// sameContentTotal 本轮比对里"绑定了但内容完全相同"的文件数。
+	//
+	// 独立于 TotalInfo：TotalInfo 记的是补丁对每个文件的角色（增/改/删），
+	// 这里的数字只是给「修改」加一句注脚 —— 界面显示成
+	// 「1 修改（含 1 个内容未变）」，让用户一眼看出这一次覆盖是白覆盖。
+	// 它**不**参与 IsChangeNode 之类的判定，改显示不会影响执行逻辑。
+	sameContentTotal int
 }
 
 // NewAppTreeInfo 创建应用包信息。
@@ -207,4 +214,22 @@ func (a *AppTreeInfo) AppendPatchDiffInfo(s string) {
 		return
 	}
 	a.patchDiffInfo = a.patchDiffInfo + "\n" + s
+}
+
+// SameContentTotal 本轮比对中"内容与补丁完全一致"的文件数。
+func (a *AppTreeInfo) SameContentTotal() int { return a.sameContentTotal }
+
+// IncrSameContent 记一个"内容相同"的文件。
+//
+// 由 CreatePatchDiffInfo 在 md5 相等时调用。同一节点在一轮里不会被记两次：
+// 调用处先看 node.SameContent 是否已置位（见 apppack.go）。
+func (a *AppTreeInfo) IncrSameContent() { a.sameContentTotal++ }
+
+// ResetPatchDiffInfo 清空比对信息与「内容相同」计数。
+//
+// 每轮 refreshMappedNode 之前必须调它 —— 原来的写法是 SetPatchDiffInfo("")，
+// 只清文本不清计数，重开补丁包后数字会一直累加。
+func (a *AppTreeInfo) ResetPatchDiffInfo() {
+	a.patchDiffInfo = ""
+	a.sameContentTotal = 0
 }

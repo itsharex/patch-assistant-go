@@ -226,6 +226,10 @@ export function SetWindowBackground(arg1) {
   return window['go']['main']['App']['SetWindowBackground'](arg1);
 }
 
+export function StartDragOut(arg1, arg2) {
+  return window['go']['main']['App']['StartDragOut'](arg1, arg2);
+}
+
 export function ToggleWholeReplace(arg1) {
   return window['go']['main']['App']['ToggleWholeReplace'](arg1);
 }
