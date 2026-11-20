@@ -53,6 +53,8 @@ func TestSetContentResetsSizeAndMd5Cache(t *testing.T) {
 		t.Fatalf("前置条件不成立：size=%d，期望 3", n.Size)
 	}
 
+	// 模拟"上一轮比对判定它和补丁内容相同"，好让下面的断言不是空过
+	n.SameContent = true
 	n.SetContent([]byte("new content"))
 
 	// 换内容之后，两个缓存必须回到"未计算"状态
@@ -61,6 +63,11 @@ func TestSetContentResetsSizeAndMd5Cache(t *testing.T) {
 	}
 	if n.Md5 != "" {
 		t.Errorf("SetContent 后 Md5 应清空，实际 %q", n.Md5)
+	}
+	// 「内容相同」也是同一类结论：它描述的是"改动前那份字节和补丁一致"，
+	// 内容一换就不成立了。留着的话树上会一直挂着「= 内容相同」的小标。
+	if n.SameContent {
+		t.Error("SetContent 后 SameContent 应清为 false")
 	}
 
 	// 重新读一遍，应当算出新值

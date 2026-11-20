@@ -12,6 +12,10 @@ import (
 // 测试里用它**独立地**把两端解析回节点，再断言两端的 MappedNode 互为对方 ——
 // 这样既能查出"dom 路径算错了"，也能查出"配对配错了"，而不用把
 // collectDomPaths 的逻辑再抄一遍（抄一遍就成自证了）。
+//
+// 必须走 displayChildren（显示顺序）：dom 路径的下标是"前端渲染的第几个子节点"，
+// 前端 makeRow 拿的就是 toView 排好序的 children。若这里按 n.Children（物理序）
+// 解析，夹具里物理序与显示序不同的节点就会被解析到另一行，测试假失败。
 func nodeAtDom(t *testing.T, root *tree.Node, dom string) *tree.Node {
 	t.Helper()
 	parts := strings.Split(dom, "/")
@@ -27,10 +31,11 @@ func nodeAtDom(t *testing.T, root *tree.Node, dom string) *tree.Node {
 			}
 			idx = idx*10 + int(c-'0')
 		}
-		if idx < 0 || idx >= len(n.Children) {
-			t.Fatalf("dom 路径 %q 越界：节点 %q 只有 %d 个子级", dom, n.Name, len(n.Children))
+		kids := displayChildren(n)
+		if idx < 0 || idx >= len(kids) {
+			t.Fatalf("dom 路径 %q 越界：节点 %q 只有 %d 个子级", dom, n.Name, len(kids))
 		}
-		n = n.Children[idx]
+		n = kids[idx]
 	}
 	return n
 }

@@ -3576,12 +3576,17 @@ const domRoot = "r"
 //
 // 只是"第几个子节点"的链，与展开状态无关 —— 前端按同一套规则算，
 // 所以收起/展开不会让已有的连线错位。
+//
+// **必须用 displayChildren（显示顺序），不能用 n.Children（物理顺序）**：
+// 前端 makeRow 是拿 toView 给出的 children 数组按下标算 dom 的，而 toView
+// 已经排过序。早先这里遍历物理顺序，zip 条目顺序恰好与显示顺序不同时，
+// 后端算出的端点就指向了另一行（或还没展开的行），连一条线都画不出来。
 func collectDomPaths(n *tree.Node, dom string, out map[*tree.Node]string) {
 	if n == nil {
 		return
 	}
 	out[n] = dom
-	for i, c := range n.Children {
+	for i, c := range displayChildren(n) {
 		collectDomPaths(c, dom+"/"+strconv.Itoa(i), out)
 	}
 }
@@ -3611,7 +3616,8 @@ func (a *App) collectMappedLinks() []MappedLink {
 				links = append(links, MappedLink{AppDom: ad, PatchDom: dom})
 			}
 		}
-		for i, c := range n.Children {
+		// 与 collectDomPaths 同一套顺序，保证补丁这端的 dom 路径和前端渲染一致。
+		for i, c := range displayChildren(n) {
 			walk(c, dom+"/"+strconv.Itoa(i))
 		}
 	}
@@ -3713,25 +3719,34 @@ func (a *App) toView(n *tree.Node, parent *tree.Node) *NodeView {
 	} else {
 		v.Menu = a.appMenu(n, parent)
 	}
-	if len(n.Children) > 0 {
-		// 显示顺序：目录在前，同级按名字（忽略大小写）。
-		//
-		// **只排视图，不动 n.Children** —— 树里的顺序是 zip 条目在包里的物理
-		// 顺序，重打包时按它写回（见 pack.buildFromZipReader 末尾那段"不排序"）。
-		// 之前界面显示的就是这个物理顺序，而它由打包工具决定，在 fat-jar 的
-		// `BOOT-INF/lib` 下看就是一堆乱序（用户 2026-10-28 报障"文件排序是乱的"）。
-		//
-		// 顺带说明为什么原版也是乱的：Java 的 SortLinkedList.add 里那段有序插入
-		// 被注释掉了，只剩纯追加 —— 所以"乱"是原版行为，不是移植漏了。
-		kids := make([]*tree.Node, len(n.Children))
-		copy(kids, n.Children)
-		sort.SliceStable(kids, func(i, j int) bool { return lessForDisplay(kids[i], kids[j]) })
+	if kids := displayChildren(n); len(kids) > 0 {
 		v.Children = make([]*NodeView, 0, len(kids))
 		for _, c := range kids {
 			v.Children = append(v.Children, a.toView(c, n))
 		}
 	}
 	return v
+}
+
+// displayChildren 返回 n 的子节点按**显示顺序**排列的副本。
+//
+// 这是"前端看到的子节点顺序"的唯一定义：toView 渲染树、collectDomPaths 与
+// collectMappedLinks 算连线端点，三处都必须用它。
+//
+// 绝不改 n.Children —— 那是 zip 条目在包里的物理顺序，重打包时按它写回
+// （见 pack.buildFromZipReader 末尾那段"不排序"）。这里只造一份新切片来排，
+// 因此每次调用都是 O(k log k) 且无副作用；树规模（几百到几千节点）下开销可忽略。
+//
+// 以前 toView 内联排序、另两处直接走物理顺序，物理序≠显示序时连线端点就指错行，
+// 表现为"点了文件但两棵树之间没有连线"。抽成一处后，三处不可能再各走各的。
+func displayChildren(n *tree.Node) []*tree.Node {
+	if n == nil || len(n.Children) == 0 {
+		return nil
+	}
+	kids := make([]*tree.Node, len(n.Children))
+	copy(kids, n.Children)
+	sort.SliceStable(kids, func(i, j int) bool { return lessForDisplay(kids[i], kids[j]) })
+	return kids
 }
 
 // lessForDisplay 是同级节点的**显示**顺序：目录在前，其余按名字（忽略大小写）。
