@@ -63,6 +63,59 @@
     document.body.style.cursor = on ? 'progress' : '';
   }
 
+  // ------------------------------------------------------------ 打补丁进度浮层
+  //
+  // 后端 gui/progress.go 把 SaveAppPack 的 step 日志翻译成 patch-progress 事件
+  // （阶段 / 文件名 / 已写入条数）。浮层在 runPatch 发起时显示，收到 done/error
+  // 时收起；spinner 是纯 CSS 动画，事件节流期间也一直在转，避免"像卡死"。
+
+  var PG_PHASE = {
+    prepare:    '正在准备…',
+    writing:    '正在写入文件…',
+    finalizing: '正在写出到磁盘…',
+    done:       '已完成',
+    error:      '写出失败'
+  };
+
+  function pgShow() {
+    var el = $('patch-progress');
+    if (!el) return;
+    el.hidden = false;
+    $('pg-phase').textContent = PG_PHASE.prepare;
+    $('pg-file').textContent = '';
+    $('pg-count').textContent = '';
+    var fill = $('pg-fill');
+    fill.className = 'progress-fill';       // 去掉上次的 done/error，恢复扫动
+  }
+
+  function pgUpdate(p) {
+    if (!p || !$('patch-progress') || $('patch-progress').hidden) return;
+    if (PG_PHASE[p.stage]) $('pg-phase').textContent = PG_PHASE[p.stage];
+    $('pg-file').textContent = p.file || '';
+    $('pg-count').textContent = p.count ? '已处理 ' + p.count + ' 个条目' : '';
+  }
+
+  function pgHide(ok) {
+    var el = $('patch-progress');
+    if (!el || el.hidden) return;
+    var fill = $('pg-fill');
+    if (ok === true) fill.className = 'progress-fill done';
+    else if (ok === false) fill.className = 'progress-fill error';
+    // 留一拍让"完成/失败"的绿色/红色定格可见，再收起来。
+    setTimeout(function () { el.hidden = true; }, 380);
+  }
+
+  function initPatchProgress() {
+    var rt = window.runtime || {};
+    if (!rt.EventsOn) return;               // 纯浏览器走查时没有 runtime
+    rt.EventsOn('patch-progress', function (p) {
+      if (!p) return;
+      if (p.stage === 'done') { pgUpdate(p); pgHide(true); return; }
+      if (p.stage === 'error') { pgUpdate(p); pgHide(false); return; }
+      pgUpdate(p);
+    });
+  }
+
   // ------------------------------------------------------------ 树的渲染
 
   /* 展开状态与行索引。
@@ -1370,10 +1423,12 @@
       .then(function (out) {
         if (!out) return null;
         busy(true, '正在写出…');
+        pgShow();                       // 后端 patch-progress 事件会持续更新它
         return call('RunPatch', out);
       })
       .then(function (r) {
         busy(false, '');
+        pgHide(true);                   // 兜底：done 事件通常已经收起了，重复调用无害
         if (!r) return;
         var t = r.total || {};
         // 写出后刷新一次状态：RunPatch 会清掉持久化记录，应用树上的
@@ -1383,7 +1438,7 @@
         var extra = (t.manualDel ? '\n手动删除 ' + t.manualDel : '');
         toast('已写出：' + r.output + '\n新增 ' + t.add + ' / 修改 ' + t.mod + ' / 删除 ' + t.del + extra);
       })
-      .catch(function (e) { busy(false, ''); toast(String(e && e.message || e), true); });
+      .catch(function (e) { busy(false, ''); pgHide(false); toast(String(e && e.message || e), true); });
   }
 
   // ---------------------------------------------------------------- 匹配连线
@@ -5659,6 +5714,7 @@ function linesHtml(lines) {
 
     initDrop();
     initLinks();
+    initPatchProgress();
     initWindowControls();
     initContextMenu();
     initContentWin();

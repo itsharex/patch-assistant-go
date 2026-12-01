@@ -3465,7 +3465,15 @@ func (a *App) RunPatch(outPath string) (*PatchResult, error) {
 		target = a.defaultOutputPath()
 	}
 
-	st := a.step()
+	// 进度上报：把 SaveAppPack 的 step 日志翻译成前端进度事件。
+	// finish 用 defer，保证成功/失败都会推送终态 —— 否则失败时前端浮层关不掉。
+	// 注意 finish 要在 a.state() 之前跑完（返回体里还要读 Total），所以这里
+	// 显式用一个具名 err 变量配合 defer，顺序是：defer 先登记，函数返回时执行。
+	prog := newPatchProgressor(a.ctx)
+	prog.start()
+	var runErr error
+	defer func() { prog.finish(runErr) }()
+
 	ctx := &service.WriteContext{
 		AppTreeInfo:    a.appTreeInfo,
 		PatchTreeInfo:  a.patchTreeInfo,
@@ -3473,9 +3481,10 @@ func (a *App) RunPatch(outPath string) (*PatchResult, error) {
 		WritePatchSign: a.settings.WritePatchSign,
 		Username:       a.settings.EffectiveUsername(util.GetUserName()),
 		ReadmeFile:     a.settings.ReadmeFile,
-		Step:           st,
+		Step:           prog.wrap(a.step()),
 	}
 	if err := service.SaveAppPack(ctx, target); err != nil {
+		runErr = err
 		return nil, fmt.Errorf("保存失败: %w", err)
 	}
 

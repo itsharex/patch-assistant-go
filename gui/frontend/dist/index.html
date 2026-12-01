@@ -309,6 +309,20 @@
 
 <div class="toast" id="toast" hidden></div>
 
+<!-- 打补丁进度浮层。Go 侧 SaveAppPack 每写几个条目就发一次 patch-progress
+     事件（见 gui/progress.go），这里据此更新阶段文案 / 当前文件 / 计数。
+     spinner 用 CSS 转圈，即使后端暂时没发新事件也一直在动 —— 让用户一眼
+     看出"程序还活着、正在干活"，而不是对着静止界面怀疑卡死。 -->
+<div class="progress-overlay" id="patch-progress" hidden>
+  <div class="progress-card">
+    <div class="progress-spinner"></div>
+    <div class="progress-phase" id="pg-phase">正在准备…</div>
+    <div class="progress-file" id="pg-file"></div>
+    <div class="progress-meta"><span id="pg-count"></span></div>
+    <div class="progress-track"><div class="progress-fill" id="pg-fill"></div></div>
+  </div>
+</div>
+
 <!-- 全局搜索（对应原版 view/search/SearchView）。
      原版是个 WINDOW_MODAL 的可缩放对话框：上面一个输入框、下面一个结果列表，
      输入即搜（没有防抖，靠版本号丢弃过期结果），空关键词时展示搜索历史。
