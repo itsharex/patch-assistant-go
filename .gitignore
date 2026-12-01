@@ -18,3 +18,6 @@ coverage.html
 
 # Wails 构建中间产物
 gui/build/
+
+# 分发压缩包（本地产物，不入库）
+*.zip

@@ -167,7 +167,74 @@ func FindPatchNode(patchRootNode *tree.Node, pathInfo *tree.ReadMePathInfo) *tre
 			patchNode = tree.FindNodeByPath(patchRootNode, fileName)
 		}
 	}
+	// 兜底：README 写的是补丁侧文件名，而文件可能藏在**未展开的内层压缩包**里
+	// （交付方常把一批 class 塞进一个内层 zip，README 只列文件名 + 应用侧路径）。
+	// 建树时内层压缩包是惰性的，FindNodeByPath 走不到里面，于是整条 README 指令
+	// 被 PathInfosOfText 当成"找不到节点"丢弃 —— 用户看到的就是"补丁执行不成功"，
+	// 而那一行在主类上明明写了路径。这里按需展开压缩包再查一次（2026-12-01 修）。
+	if patchNode == nil {
+		patchNode = findPatchNodeInCompressed(patchRootNode, pathInfo)
+	}
 	return patchNode
+}
+
+// findPatchNodeInCompressed 在展开内层压缩包后查找 README 指令对应的补丁节点。
+//
+// 逐层展开补丁树里的压缩节点（.zip/.jar，Children 为空才算未展开），展开后按
+// **文件名在整个补丁树里递归查找**（不是按路径从根逐级查 —— 内层 zip 里的
+// class 用 "CheckRuleServiceImpl.class" 这种纯文件名，不在根的直接子级）。
+// 展开是惰性的、只做一次（展开后 Children 非空，下次不会再展），结果与用户
+// 手动展开内层 zip 后一致 —— 区别只是不需要用户先展开、也不用手动点「重新匹配」。
+//
+// 注意展开的副作用是这些节点会出现在界面树里：这与用户手动展开的观感相同，
+// 且让后续 MappedInnerClassNode 能把主类的 $1.class 子节点一并绑上。
+func findPatchNodeInCompressed(patchRootNode *tree.Node, pathInfo *tree.ReadMePathInfo) *tree.Node {
+	if patchRootNode == nil {
+		return nil
+	}
+	// 反复扫描直到没有新展开的压缩包 —— 支持"zip 套 zip 套 class"的多层结构。
+	for {
+		expanded := false
+		var candidates []*tree.Node
+		walkTree(patchRootNode, func(n *tree.Node) {
+			if len(n.Children) == 0 && n.Source() != nil && tree.IsCompressName(n.Name) {
+				candidates = append(candidates, n)
+			}
+		})
+		for _, n := range candidates {
+			if BuildChildrenWithCompress(n, true) {
+				expanded = true
+			}
+		}
+		// Path1 可能是纯文件名（内层 zip 场景），也可能是带路径；两种都按
+		// 末段文件名递归找。README 里 Path1 通常是文件名，Path2 才是应用侧路径。
+		for _, want := range []string{pathInfo.Path1, util.FileName(pathInfo.Path1)} {
+			if want == "" {
+				continue
+			}
+			if found := findNodeByName(patchRootNode, want); found != nil {
+				return found
+			}
+		}
+		if !expanded {
+			return nil
+		}
+	}
+}
+
+// findNodeByName 在整个子树里按**文件名**（Node.Name）递归查找第一个命中的节点。
+// 与 tree.FindNodeByPath 的区别：后者按路径逐级查，够不到压缩包内部的节点。
+func findNodeByName(root *tree.Node, name string) *tree.Node {
+	if root == nil {
+		return nil
+	}
+	var found *tree.Node
+	walkTree(root, func(n *tree.Node) {
+		if found == nil && n.Name == name {
+			found = n
+		}
+	})
+	return found
 }
 
 // ChangeTypeName 返回变更类型的可读名称，用于日志与测试基准。
