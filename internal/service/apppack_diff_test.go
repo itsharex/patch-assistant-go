@@ -14,10 +14,10 @@ func newNodeWithContent(name, path string, body []byte, isPatch bool) *tree.Node
 	return tree.NewFile(name, path, int64(len(body)), now, &tree.MemorySource{Data: body}, isPatch)
 }
 
-// requireSingleDiffItem 钉住结构化比对条目的类别与两侧路径。
-// 前端靠 kind 分组、靠 appPath/patchPath 生成悬停提示，三者任一写错都会
-// 让「有差异置顶」变成一句空话（条目掉进「内容相同」或者直接不显示）。
-func requireSingleDiffItem(t *testing.T, info *tree.AppTreeInfo, kind tree.DiffKind, appPath, patchPath string) {
+// requireSingleDiffItem 钉住结构化比对条目的类别、两侧路径与 md5。
+// 前端靠 kind 分组、靠 appPath/patchPath 生成悬停提示、靠 md5 在面板里
+// 展示"相同到底是不是同一串值"，任一写错都会让面板说错话。
+func requireSingleDiffItem(t *testing.T, info *tree.AppTreeInfo, kind tree.DiffKind, appPath, patchPath, appMd5, patchMd5 string) {
 	t.Helper()
 	items := info.DiffItems()
 	if len(items) != 1 {
@@ -32,6 +32,12 @@ func requireSingleDiffItem(t *testing.T, info *tree.AppTreeInfo, kind tree.DiffK
 	}
 	if got.PatchPath != patchPath {
 		t.Errorf("DiffItem.PatchPath = %q，期望 %q", got.PatchPath, patchPath)
+	}
+	if got.AppMd5 != appMd5 {
+		t.Errorf("DiffItem.AppMd5 = %q，期望 %q", got.AppMd5, appMd5)
+	}
+	if got.PatchMd5 != patchMd5 {
+		t.Errorf("DiffItem.PatchMd5 = %q，期望 %q", got.PatchMd5, patchMd5)
 	}
 }
 
@@ -140,7 +146,8 @@ func TestCreatePatchDiffInfoRecordsSameItem(t *testing.T) {
 	CreatePatchDiffInfo(info, app, patch, PatchOptions{PatchFileDiff: true})
 	CreatePatchDiffInfo(info, app, patch, PatchOptions{PatchFileDiff: true})
 
-	requireSingleDiffItem(t, info, tree.DiffSame, "static/a.js", "a.js")
+	requireSingleDiffItem(t, info, tree.DiffSame, "static/a.js", "a.js",
+		app.GetMd5OrInit(), patch.GetMd5OrInit())
 }
 
 // TestCreatePatchDiffInfoRecordsChangedItem 补丁更新、内容不同，要记 changed。
@@ -161,7 +168,8 @@ func TestCreatePatchDiffInfoRecordsChangedItem(t *testing.T) {
 	if patch.SameContent {
 		t.Error("changed 分支不应给补丁侧留 SameContent 标记")
 	}
-	requireSingleDiffItem(t, info, tree.DiffChanged, "static/a.js", "a.js")
+	requireSingleDiffItem(t, info, tree.DiffChanged, "static/a.js", "a.js",
+		app.GetMd5OrInit(), patch.GetMd5OrInit())
 	if strings.Contains(info.PatchDiffInfo(), "比补丁新") {
 		t.Errorf("补丁更新时不该出现「比补丁新」文本，实际: %q", info.PatchDiffInfo())
 	}
@@ -179,7 +187,8 @@ func TestCreatePatchDiffInfoRecordsNewerItem(t *testing.T) {
 
 	CreatePatchDiffInfo(info, app, patch, PatchOptions{PatchFileDiff: true})
 
-	requireSingleDiffItem(t, info, tree.DiffNewer, "static/a.js", "a.js")
+	requireSingleDiffItem(t, info, tree.DiffNewer, "static/a.js", "a.js",
+		app.GetMd5OrInit(), patch.GetMd5OrInit())
 	if patch.SameContent {
 		t.Error("newer 分支不应给补丁侧留 SameContent 标记")
 	}

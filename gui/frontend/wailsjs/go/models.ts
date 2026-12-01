@@ -981,6 +981,8 @@ export namespace tree {
 	    kind: string;
 	    appPath: string;
 	    patchPath: string;
+	    appMd5: string;
+	    patchMd5: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new DiffItem(source);
@@ -991,6 +993,8 @@ export namespace tree {
 	        this.kind = source["kind"];
 	        this.appPath = source["appPath"];
 	        this.patchPath = source["patchPath"];
+	        this.appMd5 = source["appMd5"];
+	        this.patchMd5 = source["patchMd5"];
 	    }
 	}
 

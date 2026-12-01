@@ -188,6 +188,10 @@ type DiffItem struct {
 	Kind      DiffKind `json:"kind"`
 	AppPath   string   `json:"appPath"`
 	PatchPath string   `json:"patchPath"`
+	// AppMd5 / PatchMd5 是比对那一刻算出的 md5，前端面板直接展示，
+	// 让用户能核对"内容相同"到底是不是同一串值（2026-12-01 加）。
+	AppMd5   string `json:"appMd5"`
+	PatchMd5 string `json:"patchMd5"`
 }
 
 type AppTreeInfo struct {

@@ -1805,7 +1805,12 @@ body.has-pathnote .info-pane { min-height: 340px; }
   color: var(--text);
 }
 .info-diff-kind { flex: none; color: var(--mod); font-size: 11px; }
-.info-diff-name { word-break: break-all; }
+.info-diff-name { flex: 0 1 auto; min-width: 0; word-break: break-all; }
+.info-diff-md5 {
+  color: var(--text-mute);
+  font: 11px/1.6 var(--mono);
+  word-break: break-all;
+}
 .info-same-toggle {
   display: inline-flex;
   align-items: center;
@@ -1821,7 +1826,19 @@ body.has-pathnote .info-pane { min-height: 340px; }
 .info-same-caret { display: inline-block; width: 10px; }
 .info-same-list { margin-top: 2px; color: var(--text-mute); }
 .info-same-list[hidden] { display: none; }
-.info-same-row { padding: 1px 0 1px 14px; word-break: break-all; }
+.info-same-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 1px 0 1px 14px;
+  word-break: break-all;
+}
+.info-same-name { flex: 0 1 auto; min-width: 0; }
+.info-same-md5 {
+  color: var(--text-mute);
+  font: 11px/1.6 var(--mono);
+  word-break: break-all;
+}
 .info-readme-head { color: var(--text-mute); font-weight: 600; margin: 10px 0 2px; }
 .info-readme-body { margin: 0; white-space: pre-wrap; word-break: break-all; }
 

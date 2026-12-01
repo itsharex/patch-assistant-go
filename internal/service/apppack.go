@@ -109,6 +109,7 @@ func CreatePatchDiffInfo(appTreeInfo *tree.AppTreeInfo, appNode, patchNode *tree
 			appTreeInfo.IncrSameContent()
 			appTreeInfo.AppendDiffItem(tree.DiffItem{
 				Kind: tree.DiffSame, AppPath: appNode.Path, PatchPath: patchNode.Path,
+				AppMd5: appMd5, PatchMd5: patchMd5,
 			})
 		}
 		appTreeInfo.AppendPatchDiffInfo(i18n.Tr(opts.LangCode, "app.service.app-pack.diff-file-tip.hash",
@@ -129,11 +130,13 @@ func CreatePatchDiffInfo(appTreeInfo *tree.AppTreeInfo, appNode, patchNode *tree
 			patchNode.Path, formatDateTime(patchModifyTime)))
 		appTreeInfo.AppendDiffItem(tree.DiffItem{
 			Kind: tree.DiffNewer, AppPath: appNode.Path, PatchPath: patchNode.Path,
+			AppMd5: appMd5, PatchMd5: patchMd5,
 		})
 		return
 	}
 	appTreeInfo.AppendDiffItem(tree.DiffItem{
 		Kind: tree.DiffChanged, AppPath: appNode.Path, PatchPath: patchNode.Path,
+		AppMd5: appMd5, PatchMd5: patchMd5,
 	})
 }
 

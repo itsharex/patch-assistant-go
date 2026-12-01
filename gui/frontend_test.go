@@ -165,6 +165,12 @@ func TestDiffPanelGroupsStructuredItems(t *testing.T) {
 		{"app.js", js, "host.textContent = patchInfoText(s);", "没有 diffItems 时应退回原纯文本"},
 		{"app.js", js, "it.kind === 'changed' || it.kind === 'newer'", "changed/newer 没进「有差异」组"},
 		{"app.js", js, "it.kind === 'same'", "same 没进「内容相同」组"},
+		{"app.js", js, "it.appMd5", "前端没读条目里的应用 md5"},
+		{"app.js", js, "it.patchMd5", "前端没读条目里的补丁 md5"},
+		{"app.js", js, "info-same-md5", "「内容相同」行没显示 md5"},
+		{"app.js", js, "info-diff-md5", "「有差异」行没显示两侧 md5"},
+		{"app.css", css, ".info-same-md5 {", "「内容相同」行的 md5 没有样式"},
+		{"app.css", css, ".info-diff-md5 {", "「有差异」行的 md5 没有样式"},
 		{"app.js", js, "list.hidden = true;", "「内容相同」组默认没有折叠"},
 		{"app.js", js, "renderInfoBody(s);", "apply() 没调用分组渲染，面板仍是纯文本"},
 		{"app.js", js, "node.type === 'mod'", "「内容不同」徽标没限定在 MOD 行"},
@@ -211,6 +217,7 @@ func TestStateExposesDiffItemsToFrontend(t *testing.T) {
 
 	b, err := json.Marshal(State{DiffItems: []tree.DiffItem{{
 		Kind: tree.DiffChanged, AppPath: "static/a.js", PatchPath: "a.js",
+		AppMd5: "aaa", PatchMd5: "bbb",
 	}}})
 	if err != nil {
 		t.Fatalf("序列化 State 失败: %v", err)
@@ -220,6 +227,8 @@ func TestStateExposesDiffItemsToFrontend(t *testing.T) {
 			Kind      string `json:"kind"`
 			AppPath   string `json:"appPath"`
 			PatchPath string `json:"patchPath"`
+			AppMd5    string `json:"appMd5"`
+			PatchMd5  string `json:"patchMd5"`
 		} `json:"diffItems"`
 	}
 	if err := json.Unmarshal(b, &got); err != nil {
@@ -229,7 +238,8 @@ func TestStateExposesDiffItemsToFrontend(t *testing.T) {
 		t.Fatalf("JSON 里 diffItems 有 %d 条，期望 1 条: %s", len(got.DiffItems), b)
 	}
 	item := got.DiffItems[0]
-	if item.Kind != "changed" || item.AppPath != "static/a.js" || item.PatchPath != "a.js" {
+	if item.Kind != "changed" || item.AppPath != "static/a.js" || item.PatchPath != "a.js" ||
+		item.AppMd5 != "aaa" || item.PatchMd5 != "bbb" {
 		t.Errorf("diffItems JSON 字段不符，实际: %s", b)
 	}
 }

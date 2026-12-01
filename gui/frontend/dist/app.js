@@ -1243,6 +1243,8 @@
      *   - 「有差异」（changed / newer）置顶展开，逐条列出，蓝色左边框；
      *   - 「内容相同」默认折叠成一行摘要，点开才看详情 —— 这类条目以前
      *     刷屏一整页，把真正要看的差异淹没了（用户截图里 10 条全是它）。
+     * 每一行都带上比对时算出的 md5：相同组只显示一个值，差异组显示
+     * 「应用 → 补丁」两个值，用户不用去树上对列就能核对。
      * 没有 diffItems 时退回原来的纯文本（patchInfoText）：只打开一个包、
      * 或后端还没跑匹配时，仍要能看到 README 说明。
      *
@@ -1277,7 +1279,11 @@
       var kind = it.kind === 'newer' ? '时间较新' : '内容不同';
       row.appendChild(addClass('span', 'info-diff-kind', kind));
       row.appendChild(addClass('span', 'info-diff-name', baseName(it.appPath)));
-      row.title = '应用：' + it.appPath + '\n补丁：' + it.patchPath;
+      var md5 = it.appMd5 || '';
+      if (it.patchMd5 && it.patchMd5 !== md5) md5 = md5 + ' → ' + it.patchMd5;
+      if (md5) row.appendChild(addClass('span', 'info-diff-md5', md5));
+      row.title = '应用：' + it.appPath + '\n补丁：' + it.patchPath +
+        '\nmd5：' + (it.appMd5 || '') + ' / ' + (it.patchMd5 || '');
       diffBox.appendChild(row);
     });
     host.appendChild(diffBox);
@@ -1292,8 +1298,11 @@
       var list = addClass('div', 'info-same-list');
       list.hidden = true;
       same.forEach(function (it) {
-        var row = addClass('div', 'info-same-row', baseName(it.appPath));
-        row.title = it.appPath;
+        var row = addClass('div', 'info-same-row');
+        row.appendChild(addClass('span', 'info-same-name', baseName(it.appPath)));
+        var md5 = it.appMd5 || it.patchMd5 || '';
+        if (md5) row.appendChild(addClass('span', 'info-same-md5', md5));
+        row.title = '应用：' + it.appPath + '\n补丁：' + it.patchPath + '\nmd5：' + md5;
         list.appendChild(row);
       });
       toggle.addEventListener('click', function () {
