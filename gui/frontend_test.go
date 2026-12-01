@@ -118,3 +118,22 @@ func TestPaneDeclaresDropTarget(t *testing.T) {
 		t.Error("app.css 里没有 `.pane.wails-drop-target-active`：拖入时的高亮会写到每一行上")
 	}
 }
+
+// TestPatchTreeDirIsDraggable 盯住补丁树的**目录**能被拖到应用树。
+//
+// 前端静态资源包常解出一个 static 目录，用户要把它拖到左侧同名目录上按名字
+// 替换里面的文件 —— 后端 ApplyPatchNodesToApp 的 matchWithDir 分支就是干这个的。
+// 2026-12-01 之前前端一刀切用 `!node.dir` 把目录也挡掉了，按住完全没反应，
+// 而后端能力一直在，属于前后端能力错位。这里钉住判定表达式，防回退。
+func TestPatchTreeDirIsDraggable(t *testing.T) {
+	js := readFrontend(t, "app.js")
+	// 补丁树分支不能再带 !node.dir —— 目录必须能拖。
+	want := "(treeKey === 'patch' || !node.dir)"
+	if !strings.Contains(js, want) {
+		t.Errorf("app.js 可拖判定里没有 `%s`：补丁树的目录将拖不动", want)
+	}
+	// 补丁树目录按 Ctrl 不能走拖出（后端 StartDragOut 明确拒绝目录）。
+	if !strings.Contains(js, "e.ctrlKey && !node.dir") {
+		t.Error("补丁树目录的 Ctrl 拖出没被禁用：会弹一个必然失败的后端错误")
+	}
+}

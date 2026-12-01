@@ -261,8 +261,12 @@
        WebView2 的 HTML5 拖拽带不出磁盘文件。dragstart 里必须 preventDefault，
        不取消的话 Chromium 会用同一个手势再起一次它自己的拖放循环。
 
-       目录不拖：应用树里拖出目录要先把整棵子树落盘，包大一点就卡在那儿；
-       补丁树里的目录拖到应用树也没有对应语义（原版同样只接受文件/压缩包）。
+       **目录的拖拽分两边**：应用树里的目录不挂拖拽 —— 拖出目录要先把整
+       棵子树落盘，包大一点就卡在那儿，后端 StartDragOut 也明确拒绝目录。
+       补丁树里的目录**要能拖**：落点应用树目录时后端走 matchWithDir，把目录
+       里的子项按名字并进去（前端静态资源包替换 static 目录就靠这条）。此前
+       一刀切用 `!node.dir` 把补丁树目录也挡掉，右侧 static 按住完全没反应 ——
+       2026-12-01 修。
 
        **只有补丁树要长按**（用户 2026-10-28："太容易误触，改成长按才拖"）。
        那棵树上一次普通拖拽＝把节点**映射到应用树**，误触的代价是改了树的
@@ -275,8 +279,13 @@
        "按够了没有"，没按够就 preventDefault 取消这次拖拽 —— dragstart 只在
        真的移动时才派发，于是"按住不动 → 够时长 → 再移动"就是长按起拖，
        而"一按就甩"会被挡掉。 */
-    if ((treeKey === 'patch' || treeKey === 'app') &&
-        node.type !== 'readme' && !node.dir) {
+    /* 可拖判定（2026-12-01 修正）：
+       补丁树 → 应用树：文件、目录都可拖（目录走 matchWithDir 按名并子项），
+                        只有说明文件不拖；
+       应用树 → 资源管理器：只有文件可拖（目录拖出后端会拒）。 */
+    var canDrag = node.type !== 'readme' &&
+        (treeKey === 'patch' || !node.dir);
+    if (canDrag) {
       var needHold = treeKey === 'patch';            // 只有补丁树需要长按
       var armed = !needHold;                         // 应用树按下就可拖
       var armTimer = null;
@@ -288,7 +297,9 @@
       row.draggable = true;
       /* 手感不一样，悬停提示也得跟着不一样 —— 否则用户会去按住等那 0.3 秒。 */
       row.title = (row.title || '') + (needHold
-        ? '\n拖动可放到左侧应用树；按住 Ctrl 拖动可拖到资源管理器'
+        ? (node.dir
+            ? '\n长按拖动可把目录里的文件按名字替换到左侧应用树'
+            : '\n长按拖动可放到左侧应用树；按住 Ctrl 拖动可拖到资源管理器')
         : '\n直接拖动即可保存到资源管理器或桌面');
       row.addEventListener('mousedown', function (e) {
         if (e.button !== 0) return;        // 只认左键
@@ -308,8 +319,10 @@
           return;
         }
         /* 应用树拖出去天经地义；补丁树得按 Ctrl —— 那棵树的普通拖拽是
-           "放回应用树"，不能让一个手势同时有两种含义。 */
-        if (treeKey === 'app' || e.ctrlKey) {
+           "放回应用树"，不能让一个手势同时有两种含义。
+           补丁树的**目录**不接受 Ctrl 拖出（后端 StartDragOut 明确拒绝目录），
+           按了也当普通内部拖放处理，免得弹一个必然失败的错误。 */
+        if (treeKey === 'app' || (e.ctrlKey && !node.dir)) {
           e.preventDefault();               // 浏览器那次拖拽不要了，见上面的注释
           disarm();
           dragOut(treeKey, locOf(row));

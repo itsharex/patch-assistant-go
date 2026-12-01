@@ -1589,6 +1589,7 @@ usize 都是 25）。算法不同，这不是 bug，也无法通过调参数消�
 | `Ctrl+S` 保存 / 打补丁 | `gui/frontend/dist/app.js` | 原版 `HomeView.build` 里 `rootPane.setOnKeyPressed` 同时处理 `Ctrl+F`（已补）与 `Ctrl+S` → `handleSaveAppPack()`（带 `isLoading()` 守卫）。用户这轮要的是"三个搜索入口"，保存快捷键不在内 |
 | GUI 真人点击走查 | `gui/build/bin/PatchAssistant2J.exe` | 已通过编译 + 程序化测试 + 资源嵌入校验 + 无头浏览器走查（237 条，含变异验证）；真人点击仍待做 |
 | 工具栏按钮图标 | `gui/frontend/dist/index.html` | 搜索按钮的图标已补（原版那个按钮就是"只有图标"的）。2026-10-16 起该图标由 `icons/search.png` 换成**内联 SVG**（细线条放大镜，见 §五第 58 条）——`icons/search.png` 本身仍留在目录里（`gui/icon_test.go` 的常量表守门要求它与 `iconSearch` 一一对应）。其余按钮（打开应用包 / 打开补丁包 / 重新匹配 / 设置 / 执行打补丁）在原版没有对应物，图标要另选一套。已与用户确认先不做，见 §一「树节点图标」 |
+| 补丁树的**目录**可拖到应用树（前端能力错位修复） | `gui/frontend/dist/app.js`（`canDrag` 判定 + `dragstart` 的 Ctrl 分支 + 悬停提示）、`gui/frontend_test.go`（`TestPatchTreeDirIsDraggable`）、`docs/FEATURES.md` | 用户 2026-12-01 报障：右侧补丁包解出的 `static` 目录，按住宿完全没反应，没法拖到左侧应用树的 `static` 上替换前端静态资源。**不是后端缺能力** —— `ApplyPatchNodesToApp` 早有"单个目录落到目录行 → `matchPatchChildrenInto` 把子项按名字并进去"的分支（`TestApplyPatchDirMergesChildren` 钉着）。错在前端一刀切：`app.js` 用 `!node.dir` 把**所有**目录都排除在 `draggable` 之外，那条注释还写着"补丁树目录拖到应用树没有对应语义"——与后端实现直接矛盾。修法：可拖判定改成 `node.type !== 'readme' && (treeKey === 'patch' \|\| !node.dir)` —— 补丁树的文件**和目录**都可拖，应用树仍只有文件可拖（拖出目录后端 `StartDragOut` 明确拒绝、会卡）。另把补丁树目录的 Ctrl 拖出排除（`e.ctrlKey && !node.dir`），否则按 Ctrl 会走一条必然失败的拖出。**拖出到资源管理器仍不拖目录**（FEATURES.md 已澄清两件事的区别） |
 
 **已完成**：原版 Java 黄金基准实跑 —— 见 §3.10。`patch` / `patchreadme` 两条
 写出路径均已与 Java 对跑通过（条目名、顺序、解压后内容一致）。
