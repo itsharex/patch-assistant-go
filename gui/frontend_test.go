@@ -171,6 +171,7 @@ func TestDiffPanelGroupsStructuredItems(t *testing.T) {
 		{"app.js", js, "info-diff-md5", "「有差异」行没显示两侧 md5"},
 		{"app.css", css, ".info-same-md5 {", "「内容相同」行的 md5 没有样式"},
 		{"app.css", css, ".info-diff-md5 {", "「有差异」行的 md5 没有样式"},
+		{"app.js", js, "if (changed.length) {", "有差异 0 项时仍会渲染空表头"},
 		{"app.js", js, "addGridHead('info-grid-diff',", "「有差异」组缺少四列表头"},
 		{"app.js", js, "['类型', '文件', '应用 md5', '补丁 md5']", "四列表头列名不对"},
 		{"app.js", js, "addGridHead('info-grid-same', ['文件', 'md5'])", "「内容相同」组缺少两列表头"},

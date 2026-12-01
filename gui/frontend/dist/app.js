@@ -1279,24 +1279,27 @@
       return head;
     }
 
-    // ① 有差异：置顶、展开，四列表格
-    var diffBox = addClass('div', 'info-group info-diff');
-    diffBox.appendChild(addClass('div', 'info-group-head',
-      '有差异 ' + changed.length + ' 项'));
-    diffBox.appendChild(addGridHead('info-grid-diff',
-      ['类型', '文件', '应用 md5', '补丁 md5']));
-    changed.forEach(function (it) {
-      var row = addClass('div', 'info-grid info-grid-diff info-diff-row');
-      var kind = it.kind === 'newer' ? '时间较新' : '内容不同';
-      row.appendChild(addClass('span', 'info-diff-kind', kind));
-      row.appendChild(addClass('span', 'info-diff-name', baseName(it.appPath)));
-      row.appendChild(addClass('span', 'info-diff-md5', it.appMd5 || ''));
-      row.appendChild(addClass('span', 'info-diff-md5', it.patchMd5 || ''));
-      row.title = '应用：' + it.appPath + '\n补丁：' + it.patchPath +
-        '\nmd5：' + (it.appMd5 || '') + ' / ' + (it.patchMd5 || '');
-      diffBox.appendChild(row);
-    });
-    host.appendChild(diffBox);
+    // ① 有差异：置顶、展开，四列表格。零条时整组都不渲染 ——
+    //    不然"有差异 0 项"下面还挂一张空表头，用户会以为漏了行。
+    if (changed.length) {
+      var diffBox = addClass('div', 'info-group info-diff');
+      diffBox.appendChild(addClass('div', 'info-group-head',
+        '有差异 ' + changed.length + ' 项'));
+      diffBox.appendChild(addGridHead('info-grid-diff',
+        ['类型', '文件', '应用 md5', '补丁 md5']));
+      changed.forEach(function (it) {
+        var row = addClass('div', 'info-grid info-grid-diff info-diff-row');
+        var kind = it.kind === 'newer' ? '时间较新' : '内容不同';
+        row.appendChild(addClass('span', 'info-diff-kind', kind));
+        row.appendChild(addClass('span', 'info-diff-name', baseName(it.appPath)));
+        row.appendChild(addClass('span', 'info-diff-md5', it.appMd5 || ''));
+        row.appendChild(addClass('span', 'info-diff-md5', it.patchMd5 || ''));
+        row.title = '应用：' + it.appPath + '\n补丁：' + it.patchPath +
+          '\nmd5：' + (it.appMd5 || '') + ' / ' + (it.patchMd5 || '');
+        diffBox.appendChild(row);
+      });
+      host.appendChild(diffBox);
+    }
 
     // ② 内容相同：折叠成一行，点开看详情
     if (same.length) {
