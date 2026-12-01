@@ -142,6 +142,11 @@ func TestInnerClassFlatPatchWithReadmeMainPathOnly(t *testing.T) {
 	if !appInner.SameContent {
 		t.Error("内容相同的内部类应标 SameContent（复现截图里的「二评相同」）")
 	}
+	// 补丁侧同一对节点也必须标上：前端两棵树的徽标各读各的 sameContent，
+	// 早期只标应用侧时，左树显示"内容相同"、右树却显示"内容不同"。
+	if appInner.MappedNode == nil || !appInner.MappedNode.SameContent {
+		t.Error("内容相同的内部类，补丁侧节点也必须标 SameContent")
+	}
 
 	// 保底：不该凭空多出扁平路径的条目
 	for name := range contents {

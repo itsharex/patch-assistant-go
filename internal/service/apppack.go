@@ -98,6 +98,11 @@ func CreatePatchDiffInfo(appTreeInfo *tree.AppTreeInfo, appNode, patchNode *tree
 		// 打上「内容相同」标记并计数：这个节点照样算一次「修改」（打包时确实
 		// 会重写它），但界面上要能看出这一次覆盖没有任何实际效果 —— 否则
 		// 底部「1 修改」会和这句话互相矛盾（见 tree.Node.SameContent）。
+		//
+		// 两侧都要标：前端的「= 内容相同 / ≠ 内容不同」徽标读的是各自节点的
+		// sameContent。早期只标应用侧，于是 md5 明明相等，左树显示"内容相同"、
+		// 右树却因为 patchNode.SameContent 为 false 落进 mod 分支显示"内容不同"。
+		patchNode.SameContent = true
 		// 先看标记再计数：同一轮里若因续匹配重复走到这里，计数只加一次。
 		if !appNode.SameContent {
 			appNode.SameContent = true
@@ -110,6 +115,9 @@ func CreatePatchDiffInfo(appTreeInfo *tree.AppTreeInfo, appNode, patchNode *tree
 			appNode.Path, patchNode.Path))
 		return
 	}
+	// 内容不等：补丁侧若残留上一轮的「内容相同」标记，右树会错误地继续显示
+	// "内容相同"而漏掉真正的差异。这里直接按当前 md5 结论覆盖掉。
+	patchNode.SameContent = false
 	// 内容确实不同：这才是"真正会被改掉"的文件，前端要在面板/树上醒目标出。
 	// 原版这一段只有在"应用文件不比补丁旧"时才记一条时间提示；补丁更新的
 	// 正常情况反而什么都不记，面板于是只剩"内容相同"的噪音（2026-12-01 修）。

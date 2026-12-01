@@ -52,6 +52,9 @@ func TestCreatePatchDiffInfoMarksSameContent(t *testing.T) {
 	if !app.SameContent {
 		t.Error("两侧 md5 相同，应用节点应当被打上 SameContent 标记")
 	}
+	if !patch.SameContent {
+		t.Error("两侧 md5 相同，补丁节点也要打上 SameContent：否则右树会显示「≠ 内容不同」")
+	}
 	if got := info.SameContentTotal(); got != 1 {
 		t.Errorf("SameContentTotal() = %d，期望 1", got)
 	}
@@ -83,12 +86,16 @@ func TestCreatePatchDiffInfoCountsOncePerNode(t *testing.T) {
 func TestCreatePatchDiffInfoDifferentContentKeepsFlagFalse(t *testing.T) {
 	app := newNodeWithContent("a.js", "static/a.js", []byte("old"), false)
 	patch := newNodeWithContent("a.js", "a.js", []byte("new"), true)
+	patch.SameContent = true // 模拟上一轮残留，必须按本次 md5 重判
 	info := tree.NewAppTreeInfo()
 
 	CreatePatchDiffInfo(info, app, patch, PatchOptions{PatchFileDiff: true})
 
 	if app.SameContent {
 		t.Error("内容不同时不应打 SameContent 标记")
+	}
+	if patch.SameContent {
+		t.Error("内容不同时补丁侧的旧 SameContent 标记必须被清掉")
 	}
 	if got := info.SameContentTotal(); got != 0 {
 		t.Errorf("SameContentTotal() = %d，期望 0", got)
@@ -113,6 +120,9 @@ func TestCreatePatchDiffInfoSwitchOffMeansNoFlag(t *testing.T) {
 	}
 	if info.PatchDiffInfo() != "" {
 		t.Errorf("关掉开关后补丁信息应为空，实际: %q", info.PatchDiffInfo())
+	}
+	if patch.SameContent {
+		t.Error("关掉补丁文件比对后补丁侧也不应留 SameContent 标记")
 	}
 	if got := info.DiffItems(); len(got) != 0 {
 		t.Errorf("关掉开关后不应产生结构化比对条目，实际: %+v", got)
@@ -148,6 +158,9 @@ func TestCreatePatchDiffInfoRecordsChangedItem(t *testing.T) {
 	if app.SameContent {
 		t.Error("内容不同时不应打 SameContent 标记")
 	}
+	if patch.SameContent {
+		t.Error("changed 分支不应给补丁侧留 SameContent 标记")
+	}
 	requireSingleDiffItem(t, info, tree.DiffChanged, "static/a.js", "a.js")
 	if strings.Contains(info.PatchDiffInfo(), "比补丁新") {
 		t.Errorf("补丁更新时不该出现「比补丁新」文本，实际: %q", info.PatchDiffInfo())
@@ -167,6 +180,9 @@ func TestCreatePatchDiffInfoRecordsNewerItem(t *testing.T) {
 	CreatePatchDiffInfo(info, app, patch, PatchOptions{PatchFileDiff: true})
 
 	requireSingleDiffItem(t, info, tree.DiffNewer, "static/a.js", "a.js")
+	if patch.SameContent {
+		t.Error("newer 分支不应给补丁侧留 SameContent 标记")
+	}
 	if !strings.Contains(info.PatchDiffInfo(), "static/a.js") {
 		t.Errorf("newer 分支仍应写原有提示文本，实际: %q", info.PatchDiffInfo())
 	}

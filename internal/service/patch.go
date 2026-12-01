@@ -645,6 +645,8 @@ func MappedAddNodeWithType(total *tree.TotalInfo, appNode, patchNode *tree.Node)
 	}
 	CleanMappedNode(total, appNode, true)
 	tree.MappedNode(total, appNode, patchNode, constant.TreeNodeTypeAdd)
+	// 新增项不跑 CreatePatchDiffInfo，补丁侧的旧标记要在这里掐掉。
+	patchNode.SameContent = false
 	addMappedNodeChildren(total, appNode, patchNode)
 }
 
@@ -665,6 +667,8 @@ func MappedModNodeWithType(total *tree.TotalInfo, appTreeInfo *tree.AppTreeInfo,
 			return appNode == node
 		})
 		tree.MappedNode(total, appNode, patchNode, constant.TreeNodeTypeAdd)
+		// ADD 分支不走 CreatePatchDiffInfo，别把上一轮的「内容相同」带过来。
+		patchNode.SameContent = false
 		addMappedNodeChildren(total, appNode, patchNode)
 		return
 	}
@@ -676,6 +680,7 @@ func MappedModNodeWithType(total *tree.TotalInfo, appTreeInfo *tree.AppTreeInfo,
 	// 不能只依赖上一轮的清理：自定义根的遍历顺序固定，但同一节点在本轮里
 	// 可能先绑到一个不同的补丁节点、再被重新绑定，标记必须跟着重算。
 	appNode.SameContent = false
+	patchNode.SameContent = false
 	CreatePatchDiffInfo(appTreeInfo, appNode, patchNode, opts)
 	MappedInnerClassNode(total, appTreeInfo, appNode, patchNode, opts)
 }
@@ -742,9 +747,12 @@ func MappedInnerClassNode(total *tree.TotalInfo, appTreeInfo *tree.AppTreeInfo, 
 			appInnerNode.Path = util.JoinPath(util.GetDirPath(appNode.Path), patchInnerNode.Name)
 			appNode.AddChild(appInnerNode)
 			tree.MappedNode(total, appInnerNode, patchInnerNode, constant.TreeNodeTypeAdd)
+			patchInnerNode.SameContent = false
 			continue
 		}
 		tree.MappedNode(total, appInnerNode, patchInnerNode, constant.TreeNodeTypeMod)
+		appInnerNode.SameContent = false
+		patchInnerNode.SameContent = false
 		CreatePatchDiffInfo(appTreeInfo, appInnerNode, patchInnerNode, opts)
 		MappedInnerClassNode(total, appTreeInfo, appInnerNode, patchInnerNode, opts)
 		delete(innerNodeMap, patchInnerNode.Name)
