@@ -1794,18 +1794,31 @@ body.has-pathnote .info-pane { min-height: 340px; }
   font-weight: 600;
   margin-bottom: 4px;
 }
-.info-diff-row {
-  display: flex;
-  align-items: baseline;
+/* C 版排版：两组都用定宽 grid，列头和数据行共用同一套列定义。
+   差异组四列（类型 / 文件 / 应用 md5 / 补丁 md5），相同组两列（文件 / md5）。
+   行内平铺时文件名长短会把 md5 起点挤得参差不齐，这里从根上对齐。 */
+.info-grid {
+  display: grid;
   gap: 8px;
+  align-items: start;
+}
+.info-grid-diff { grid-template-columns: 56px minmax(150px, 220px) minmax(0, 1fr) minmax(0, 1fr); }
+.info-grid-same { grid-template-columns: minmax(150px, 220px) minmax(0, 1fr); }
+.info-grid-head {
+  padding: 0 8px 2px;
+  border-left: 3px solid transparent; /* 与数据行的 3px 左边框对齐 */
+  color: var(--text-mute);
+  font-size: 11px;
+}
+.info-diff-row {
   border-left: 3px solid var(--mod);
   background: var(--mod-bg);
   padding: 2px 8px;
   margin: 2px 0;
   color: var(--text);
 }
-.info-diff-kind { flex: none; color: var(--mod); font-size: 11px; }
-.info-diff-name { flex: 0 1 auto; min-width: 0; word-break: break-all; }
+.info-diff-kind { color: var(--mod); font-size: 11px; }
+.info-diff-name { word-break: break-all; }
 .info-diff-md5 {
   color: var(--text-mute);
   font: 11px/1.6 var(--mono);
@@ -1826,14 +1839,8 @@ body.has-pathnote .info-pane { min-height: 340px; }
 .info-same-caret { display: inline-block; width: 10px; }
 .info-same-list { margin-top: 2px; color: var(--text-mute); }
 .info-same-list[hidden] { display: none; }
-.info-same-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 1px 0 1px 14px;
-  word-break: break-all;
-}
-.info-same-name { flex: 0 1 auto; min-width: 0; }
+.info-same-row { padding: 1px 8px 1px 11px; word-break: break-all; }
+.info-same-name { word-break: break-all; }
 .info-same-md5 {
   color: var(--text-mute);
   font: 11px/1.6 var(--mono);

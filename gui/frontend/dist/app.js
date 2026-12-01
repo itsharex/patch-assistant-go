@@ -1245,6 +1245,10 @@
      *     刷屏一整页，把真正要看的差异淹没了（用户截图里 10 条全是它）。
      * 每一行都带上比对时算出的 md5：相同组只显示一个值，差异组显示
      * 「应用 → 补丁」两个值，用户不用去树上对列就能核对。
+     *
+     * C 版排版（2026-12-01）：两组都改成带列头的定宽 grid —— 差异组四列
+     * （类型 / 文件 / 应用 md5 / 补丁 md5），相同组两列（文件 / md5）。
+     * 之前行内平铺，文件名长短不一会把 md5 挤得起点不齐，看着乱。
      * 没有 diffItems 时退回原来的纯文本（patchInfoText）：只打开一个包、
      * 或后端还没跑匹配时，仍要能看到 README 说明。
      *
@@ -1269,19 +1273,25 @@
       if (text !== undefined) el.textContent = text;
       return el;
     }
+    function addGridHead(cls, labels) {
+      var head = addClass('div', 'info-grid ' + cls + ' info-grid-head');
+      labels.forEach(function (label) { head.appendChild(addClass('span', '', label)); });
+      return head;
+    }
 
-    // ① 有差异：置顶、展开
+    // ① 有差异：置顶、展开，四列表格
     var diffBox = addClass('div', 'info-group info-diff');
     diffBox.appendChild(addClass('div', 'info-group-head',
       '有差异 ' + changed.length + ' 项'));
+    diffBox.appendChild(addGridHead('info-grid-diff',
+      ['类型', '文件', '应用 md5', '补丁 md5']));
     changed.forEach(function (it) {
-      var row = addClass('div', 'info-diff-row');
+      var row = addClass('div', 'info-grid info-grid-diff info-diff-row');
       var kind = it.kind === 'newer' ? '时间较新' : '内容不同';
       row.appendChild(addClass('span', 'info-diff-kind', kind));
       row.appendChild(addClass('span', 'info-diff-name', baseName(it.appPath)));
-      var md5 = it.appMd5 || '';
-      if (it.patchMd5 && it.patchMd5 !== md5) md5 = md5 + ' → ' + it.patchMd5;
-      if (md5) row.appendChild(addClass('span', 'info-diff-md5', md5));
+      row.appendChild(addClass('span', 'info-diff-md5', it.appMd5 || ''));
+      row.appendChild(addClass('span', 'info-diff-md5', it.patchMd5 || ''));
       row.title = '应用：' + it.appPath + '\n补丁：' + it.patchPath +
         '\nmd5：' + (it.appMd5 || '') + ' / ' + (it.patchMd5 || '');
       diffBox.appendChild(row);
@@ -1297,11 +1307,12 @@
       toggle.appendChild(addClass('span', '', '内容相同 ' + same.length + ' 项（覆盖也不会改变字节）'));
       var list = addClass('div', 'info-same-list');
       list.hidden = true;
+      list.appendChild(addGridHead('info-grid-same', ['文件', 'md5']));
       same.forEach(function (it) {
-        var row = addClass('div', 'info-same-row');
+        var row = addClass('div', 'info-grid info-grid-same info-same-row');
         row.appendChild(addClass('span', 'info-same-name', baseName(it.appPath)));
         var md5 = it.appMd5 || it.patchMd5 || '';
-        if (md5) row.appendChild(addClass('span', 'info-same-md5', md5));
+        row.appendChild(addClass('span', 'info-same-md5', md5));
         row.title = '应用：' + it.appPath + '\n补丁：' + it.patchPath + '\nmd5：' + md5;
         list.appendChild(row);
       });

@@ -171,6 +171,12 @@ func TestDiffPanelGroupsStructuredItems(t *testing.T) {
 		{"app.js", js, "info-diff-md5", "「有差异」行没显示两侧 md5"},
 		{"app.css", css, ".info-same-md5 {", "「内容相同」行的 md5 没有样式"},
 		{"app.css", css, ".info-diff-md5 {", "「有差异」行的 md5 没有样式"},
+		{"app.js", js, "addGridHead('info-grid-diff',", "「有差异」组缺少四列表头"},
+		{"app.js", js, "['类型', '文件', '应用 md5', '补丁 md5']", "四列表头列名不对"},
+		{"app.js", js, "addGridHead('info-grid-same', ['文件', 'md5'])", "「内容相同」组缺少两列表头"},
+		{"app.css", css, ".info-grid-diff {", "差异行没有定宽四列"},
+		{"app.css", css, ".info-grid-same {", "相同行没有定宽两列"},
+		{"app.css", css, ".info-grid-head {", "列头没有对齐规则"},
 		{"app.js", js, "list.hidden = true;", "「内容相同」组默认没有折叠"},
 		{"app.js", js, "renderInfoBody(s);", "apply() 没调用分组渲染，面板仍是纯文本"},
 		{"app.js", js, "node.type === 'mod'", "「内容不同」徽标没限定在 MOD 行"},
@@ -193,6 +199,9 @@ func TestDiffPanelGroupsStructuredItems(t *testing.T) {
 		if !strings.Contains(c.src, c.want) {
 			t.Errorf("%s 里缺少 `%s`：%s", c.file, c.want, c.why)
 		}
+	}
+	if strings.Contains(js, "md5 = md5 + ' → '") {
+		t.Error("差异行还在用箭头把两个 md5 拼成一串：C 版要分列显示")
 	}
 	if strings.Contains(html, `<pre class="info-body"`) {
 		t.Error("index.html 里还留着 <pre class=\"info-body\">：分组 DOM 会被当成纯文本容器")
