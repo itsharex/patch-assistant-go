@@ -181,6 +181,16 @@
   --state-same-bg:      #eef0f3;
   --state-same-edge:    #d2d7de;
 
+  /* 树上两个内容徽标的专用别名（A 版：蓝 / 灰）。
+     复用已有状态色，但另起名字 —— 以后调"拖入药丸"不会顺手把树标签也改了。
+     别名指向变量而不是写死色值，暗色主题覆盖 --state-* 后这里自动跟着走。 */
+  --tag-diff:           var(--state-info);
+  --tag-diff-bg:        var(--state-info-bg);
+  --tag-diff-edge:      var(--state-info-edge);
+  --tag-same:           var(--state-same);
+  --tag-same-bg:        var(--state-same-bg);
+  --tag-same-edge:      var(--state-same-edge);
+
   /* --warn 以前是 `var(--warn, #b06a12)` 的兜底值 —— 变量从来没定义过，
      等于写死还写得看不出来。这里正式定义，引用处的兜底可以去掉。 */
   --warn:      #b06a12;
@@ -1652,31 +1662,32 @@ body.single-app #pane-app {
    这一行**仍然计一次「修改」** —— 打包时确实会把它重写进去；但两边 md5 相等，
    写回去等于没写。做个小标签是为了让底部「1 修改」和「补丁信息」里那句
    「是同一个文件」不再互相打脸：底色说"这里会被覆盖"，标签说"覆盖了也没变"。
-   和 README / 整体替换同一套尺寸，颜色跟 MOD 走（青蓝），一眼能挂上钩。 */
+
+   2026-12-01 配色 A 版：相同改**中性灰**，不同保留**青蓝**。原来两个标签
+   共用 --mod 那套蓝，只靠字重区分，用户看不出颜色差异。灰不抢眼，正好符合
+   "无需处理"；蓝留在真正会被改的文件上。字重不再承担区分，两个都收成常规。 */
 .tag-same {
   flex: none;
   padding: 1px 6px;
   font: 10px/14px var(--mono);
-  color: var(--mod);
-  background: var(--mod-bg);
-  border: 1px solid var(--mod);
+  color: var(--tag-same);
+  background: var(--tag-same-bg);
+  border: 1px solid var(--tag-same-edge);
   border-radius: var(--r-sm);
   white-space: nowrap;
 }
 
 /* 「内容不同」标签（与 .tag-same 互补）。一行 MOD 节点要么"内容相同"、
-   要么"内容不同"：真正会被替换的用实心底色强调，让你在树里一眼扫出差异，
-   不用切到下方补丁信息面板。 */
+   要么"内容不同"：青蓝底强调真正会被替换的文件，不用切到下方补丁信息面板。 */
 .tag-changed {
   flex: none;
   padding: 1px 6px;
   font: 10px/14px var(--mono);
-  color: var(--mod);
-  background: var(--mod-bg);
-  border: 1px solid var(--mod);
+  color: var(--tag-diff);
+  background: var(--tag-diff-bg);
+  border: 1px solid var(--tag-diff-edge);
   border-radius: var(--r-sm);
   white-space: nowrap;
-  font-weight: 600;
 }
 
 /* 状态栏里「N 修改」后面那句注脚，弱化处理 —— 它是解释，不该比数字显眼 */
