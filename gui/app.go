@@ -374,6 +374,9 @@ type State struct {
 	Total      PatchTotal `json:"total"`
 	Settings   Settings   `json:"settings"`
 	DiffInfo   string     `json:"diffInfo"`
+	// DiffItems 是本轮结构化的比对结果，前端据此把「有差异」置顶、「内容相同」
+	// 折叠显示。与 DiffInfo（逐字对齐 Java 的多行文本）并存，互不影响。
+	DiffItems []tree.DiffItem `json:"diffItems,omitempty"`
 	// SameMod 是本轮"绑定了但两边内容一模一样"的文件数，用来给底部那句
 	// 「N 修改」补一个注脚（显示成「1 修改（含 1 个内容未变）」）。
 	//
@@ -3551,6 +3554,7 @@ func (a *App) state() *State {
 		s.AppTree = a.toView(root, nil)
 		s.AppStats = packStats(root)
 		s.DiffInfo = a.appTreeInfo.PatchDiffInfo()
+		s.DiffItems = a.appTreeInfo.DiffItems()
 		s.SameMod = a.appTreeInfo.SameContentTotal()
 		s.ManualDelList = a.collectManualDelList()
 		s.ManualDelPending = a.manualDelPendingNow

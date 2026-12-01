@@ -193,7 +193,9 @@
     <div class="pending-note" id="pending-note" hidden></div>
   </div>
 
-  <pre class="info-body" id="info-body"></pre>
+  <!-- 比对结果 + README 说明。有结构化 diffItems 时分组渲染（有差异置顶、
+       内容相同折叠）；没有时（例如只打开一个包）退回纯文本，见 renderInfoBody。 -->
+  <div class="info-body" id="info-body"></div>
 </section>
 
 <footer class="statusbar">

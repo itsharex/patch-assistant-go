@@ -492,6 +492,7 @@ export namespace main {
 	    total: PatchTotal;
 	    settings: Settings;
 	    diffInfo: string;
+	    diffItems?: tree.DiffItem[];
 	    sameMod?: number;
 	    readmeText: string;
 	    progress: string[];
@@ -516,6 +517,7 @@ export namespace main {
 	        this.total = this.convertValues(source["total"], PatchTotal);
 	        this.settings = this.convertValues(source["settings"], Settings);
 	        this.diffInfo = source["diffInfo"];
+	        this.diffItems = this.convertValues(source["diffItems"], tree.DiffItem);
 	        this.sameMod = source["sameMod"];
 	        this.readmeText = source["readmeText"];
 	        this.progress = source["progress"];
@@ -969,6 +971,27 @@ export namespace service {
 		    }
 		    return a;
 		}
+	}
+
+}
+
+export namespace tree {
+	
+	export class DiffItem {
+	    kind: string;
+	    appPath: string;
+	    patchPath: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DiffItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.appPath = source["appPath"];
+	        this.patchPath = source["patchPath"];
+	    }
 	}
 
 }

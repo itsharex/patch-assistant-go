@@ -1,12 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"cn.cpoet.patch.assistant/internal/tree"
 )
 
 // 前端资源在 dist 里原样嵌入 exe（wails.json 的 frontend:build 是空串，
@@ -135,5 +138,90 @@ func TestPatchTreeDirIsDraggable(t *testing.T) {
 	// 补丁树目录按 Ctrl 不能走拖出（后端 StartDragOut 明确拒绝目录）。
 	if !strings.Contains(js, "e.ctrlKey && !node.dir") {
 		t.Error("补丁树目录的 Ctrl 拖出没被禁用：会弹一个必然失败的后端错误")
+	}
+}
+
+// TestDiffPanelGroupsStructuredItems 盯住 A+B 方案的前端落地。
+//
+// 用户选的是「面板分组（差异置顶 / 相同折叠）+ 树上徽标」：
+//   - 后端给 diffItems，前端要真的读它；
+//   - changed/newer 进「有差异」组，same 进折叠组；
+//   - MOD 行要么「= 内容相同」、要么「≠ 内容不同」，不能两种都不显示。
+//
+// dist 是原样嵌入的，没有编译期检查，只能静态钉住这些字符串。
+func TestDiffPanelGroupsStructuredItems(t *testing.T) {
+	js := readFrontend(t, "app.js")
+	html := readFrontend(t, "index.html")
+	css := readFrontend(t, "app.css")
+
+	checks := []struct {
+		file string
+		src  string
+		want string
+		why  string
+	}{
+		{"app.js", js, "function renderInfoBody(s) {", "缺少分组渲染函数"},
+		{"app.js", js, "var items = s.diffItems || [];", "前端没有读取结构化 diffItems"},
+		{"app.js", js, "host.textContent = patchInfoText(s);", "没有 diffItems 时应退回原纯文本"},
+		{"app.js", js, "it.kind === 'changed' || it.kind === 'newer'", "changed/newer 没进「有差异」组"},
+		{"app.js", js, "it.kind === 'same'", "same 没进「内容相同」组"},
+		{"app.js", js, "list.hidden = true;", "「内容相同」组默认没有折叠"},
+		{"app.js", js, "renderInfoBody(s);", "apply() 没调用分组渲染，面板仍是纯文本"},
+		{"app.js", js, "node.type === 'mod'", "「内容不同」徽标没限定在 MOD 行"},
+		{"app.js", js, "dc.className = 'tag-changed';", "缺少「内容不同」徽标 class"},
+		{"app.js", js, "dc.textContent = '≠ 内容不同';", "缺少「内容不同」徽标文案"},
+		{"app.css", css, ".tag-changed {", "「内容不同」徽标没有样式"},
+		{"app.css", css, ".info-diff-row {", "「有差异」行没有强调样式"},
+		{"app.css", css, ".info-same-list[hidden] { display: none; }", "折叠组没有隐藏规则"},
+		{"index.html", html, `<div class="info-body" id="info-body"></div>`, "info-body 仍是 <pre>，无法承载分组节点"},
+	}
+	for _, c := range checks {
+		if !strings.Contains(c.src, c.want) {
+			t.Errorf("%s 里缺少 `%s`：%s", c.file, c.want, c.why)
+		}
+	}
+	if strings.Contains(html, `<pre class="info-body"`) {
+		t.Error("index.html 里还留着 <pre class=\"info-body\">：分组 DOM 会被当成纯文本容器")
+	}
+	for _, fn := range []string{"function renderInfoBody(", "function baseName("} {
+		if n := strings.Count(js, fn); n != 1 {
+			t.Errorf("app.js 里 %s 出现 %d 次，期望 1 次：重复定义会让后一个覆盖前一个", fn, n)
+		}
+	}
+}
+
+// TestStateExposesDiffItemsToFrontend 盯住后端到前端的数据契约：
+// State 要把 AppTreeInfo 的结构化条目序列化成 diffItems[kind/appPath/patchPath]。
+func TestStateExposesDiffItemsToFrontend(t *testing.T) {
+	appGo, err := os.ReadFile("app.go")
+	if err != nil {
+		t.Fatalf("读不到 app.go: %v", err)
+	}
+	if !strings.Contains(string(appGo), "s.DiffItems = a.appTreeInfo.DiffItems()") {
+		t.Error("state() 没有把 DiffItems 带进 State：前端永远拿不到比对结果")
+	}
+
+	b, err := json.Marshal(State{DiffItems: []tree.DiffItem{{
+		Kind: tree.DiffChanged, AppPath: "static/a.js", PatchPath: "a.js",
+	}}})
+	if err != nil {
+		t.Fatalf("序列化 State 失败: %v", err)
+	}
+	var got struct {
+		DiffItems []struct {
+			Kind      string `json:"kind"`
+			AppPath   string `json:"appPath"`
+			PatchPath string `json:"patchPath"`
+		} `json:"diffItems"`
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatalf("反序列化 State 失败: %v", err)
+	}
+	if len(got.DiffItems) != 1 {
+		t.Fatalf("JSON 里 diffItems 有 %d 条，期望 1 条: %s", len(got.DiffItems), b)
+	}
+	item := got.DiffItems[0]
+	if item.Kind != "changed" || item.AppPath != "static/a.js" || item.PatchPath != "a.js" {
+		t.Errorf("diffItems JSON 字段不符，实际: %s", b)
 	}
 }

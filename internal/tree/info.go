@@ -167,12 +167,37 @@ func (p *PatchTreeInfo) createReadmeText() string {
 }
 
 // AppTreeInfo 应用包信息，对应 Java 的 AppTreeInfo。
+// DiffKind 是一条补丁比对结果的类别（前端据此分组显示）。
+type DiffKind string
+
+const (
+	// DiffChanged 内容不同且补丁更新：真正会被改掉的文件，最该被看到。
+	DiffChanged DiffKind = "changed"
+	// DiffSame 两边内容完全一致：仍计一次修改（打包会重写），但字节不变。
+	DiffSame DiffKind = "same"
+	// DiffNewer 应用侧文件比补丁侧新：内容不同，但可能存在回退风险，给出提示。
+	DiffNewer DiffKind = "newer"
+)
+
+// DiffItem 一条结构化的补丁比对结果。
+//
+// 与 patchDiffInfo（逐字对齐 Java 的多行文本）并存：文本那份是给日志 / 保存
+// 结果用的，这份结构化的是给前端分组展示用的 —— 面板要"有差异置顶、
+// 内容相同折叠"，靠解析那串中文文本太脆，所以单独记一份。
+type DiffItem struct {
+	Kind      DiffKind `json:"kind"`
+	AppPath   string   `json:"appPath"`
+	PatchPath string   `json:"patchPath"`
+}
+
 type AppTreeInfo struct {
 	rootNode *Node
 	// appPackSign 应用包签名信息
 	appPackSign *model.AppPackSign
 	// patchDiffInfo 补丁比较信息（多行文本）
 	patchDiffInfo string
+	// diffItems 结构化的补丁比对条目，与 patchDiffInfo 同步记录。
+	diffItems []DiffItem
 	// sameContentTotal 本轮比对里"绑定了但内容完全相同"的文件数。
 	//
 	// 独立于 TotalInfo：TotalInfo 记的是补丁对每个文件的角色（增/改/删），
@@ -216,6 +241,14 @@ func (a *AppTreeInfo) AppendPatchDiffInfo(s string) {
 	a.patchDiffInfo = a.patchDiffInfo + "\n" + s
 }
 
+// DiffItems 返回本轮结构化的比对条目（前端分组展示用）。
+func (a *AppTreeInfo) DiffItems() []DiffItem { return a.diffItems }
+
+// AppendDiffItem 记一条结构化比对结果，与 AppendPatchDiffInfo 的文本同步写。
+func (a *AppTreeInfo) AppendDiffItem(item DiffItem) {
+	a.diffItems = append(a.diffItems, item)
+}
+
 // SameContentTotal 本轮比对中"内容与补丁完全一致"的文件数。
 func (a *AppTreeInfo) SameContentTotal() int { return a.sameContentTotal }
 
@@ -231,5 +264,6 @@ func (a *AppTreeInfo) IncrSameContent() { a.sameContentTotal++ }
 // 只清文本不清计数，重开补丁包后数字会一直累加。
 func (a *AppTreeInfo) ResetPatchDiffInfo() {
 	a.patchDiffInfo = ""
+	a.diffItems = nil
 	a.sameContentTotal = 0
 }

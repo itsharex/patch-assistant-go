@@ -14,6 +14,27 @@ func newNodeWithContent(name, path string, body []byte, isPatch bool) *tree.Node
 	return tree.NewFile(name, path, int64(len(body)), now, &tree.MemorySource{Data: body}, isPatch)
 }
 
+// requireSingleDiffItem 钉住结构化比对条目的类别与两侧路径。
+// 前端靠 kind 分组、靠 appPath/patchPath 生成悬停提示，三者任一写错都会
+// 让「有差异置顶」变成一句空话（条目掉进「内容相同」或者直接不显示）。
+func requireSingleDiffItem(t *testing.T, info *tree.AppTreeInfo, kind tree.DiffKind, appPath, patchPath string) {
+	t.Helper()
+	items := info.DiffItems()
+	if len(items) != 1 {
+		t.Fatalf("DiffItems() 有 %d 条，期望 1 条: %+v", len(items), items)
+	}
+	got := items[0]
+	if got.Kind != kind {
+		t.Errorf("DiffItem.Kind = %q，期望 %q", got.Kind, kind)
+	}
+	if got.AppPath != appPath {
+		t.Errorf("DiffItem.AppPath = %q，期望 %q", got.AppPath, appPath)
+	}
+	if got.PatchPath != patchPath {
+		t.Errorf("DiffItem.PatchPath = %q，期望 %q", got.PatchPath, patchPath)
+	}
+}
+
 // TestCreatePatchDiffInfoMarksSameContent 钉住「内容相同」这条链路的三个动作：
 // 打标记、计数 +1、以及把提示写进补丁信息。
 //
@@ -93,11 +114,66 @@ func TestCreatePatchDiffInfoSwitchOffMeansNoFlag(t *testing.T) {
 	if info.PatchDiffInfo() != "" {
 		t.Errorf("关掉开关后补丁信息应为空，实际: %q", info.PatchDiffInfo())
 	}
+	if got := info.DiffItems(); len(got) != 0 {
+		t.Errorf("关掉开关后不应产生结构化比对条目，实际: %+v", got)
+	}
 }
 
-// TestResetPatchDiffInfoClearsCounter 「补丁信息」重算时必须把计数一起归零。
-//
-// 只清文本不清计数的话，换一个补丁包重新匹配，数字会在旧值上继续累加。
+// TestCreatePatchDiffInfoRecordsSameItem 内容一致时也要给前端一条 same，
+// 否则「内容相同 N 项」那个折叠区永远是空的。重复比对只留一条，和计数口径一致。
+func TestCreatePatchDiffInfoRecordsSameItem(t *testing.T) {
+	body := []byte("same")
+	app := newNodeWithContent("a.js", "static/a.js", body, false)
+	patch := newNodeWithContent("a.js", "a.js", body, true)
+	info := tree.NewAppTreeInfo()
+
+	CreatePatchDiffInfo(info, app, patch, PatchOptions{PatchFileDiff: true})
+	CreatePatchDiffInfo(info, app, patch, PatchOptions{PatchFileDiff: true})
+
+	requireSingleDiffItem(t, info, tree.DiffSame, "static/a.js", "a.js")
+}
+
+// TestCreatePatchDiffInfoRecordsChangedItem 补丁更新、内容不同，要记 changed。
+// 这是用户最该看到的一类：以前这一段只有「应用文件比补丁新」才写文本，
+// 正常替换反而一条都不记，面板里只剩「内容相同」的噪音。
+func TestCreatePatchDiffInfoRecordsChangedItem(t *testing.T) {
+	app := newNodeWithContent("a.js", "static/a.js", []byte("old"), false)
+	patch := newNodeWithContent("a.js", "a.js", []byte("new"), true)
+	app.SetModifyTime(time.Date(2026, 11, 5, 9, 0, 0, 0, time.Local))
+	patch.SetModifyTime(time.Date(2026, 11, 5, 11, 0, 0, 0, time.Local))
+	info := tree.NewAppTreeInfo()
+
+	CreatePatchDiffInfo(info, app, patch, PatchOptions{PatchFileDiff: true})
+
+	if app.SameContent {
+		t.Error("内容不同时不应打 SameContent 标记")
+	}
+	requireSingleDiffItem(t, info, tree.DiffChanged, "static/a.js", "a.js")
+	if strings.Contains(info.PatchDiffInfo(), "比补丁新") {
+		t.Errorf("补丁更新时不该出现「比补丁新」文本，实际: %q", info.PatchDiffInfo())
+	}
+}
+
+// TestCreatePatchDiffInfoRecordsNewerItem 应用文件更新（或时间相等）时记 newer，
+// 同时保留原有的中文提示文本 —— 结构化条目是给前端分组用的，不是替换文本。
+func TestCreatePatchDiffInfoRecordsNewerItem(t *testing.T) {
+	app := newNodeWithContent("a.js", "static/a.js", []byte("old"), false)
+	patch := newNodeWithContent("a.js", "a.js", []byte("new"), true)
+	tm := time.Date(2026, 11, 5, 11, 0, 0, 0, time.Local)
+	app.SetModifyTime(tm)
+	patch.SetModifyTime(tm)
+	info := tree.NewAppTreeInfo()
+
+	CreatePatchDiffInfo(info, app, patch, PatchOptions{PatchFileDiff: true})
+
+	requireSingleDiffItem(t, info, tree.DiffNewer, "static/a.js", "a.js")
+	if !strings.Contains(info.PatchDiffInfo(), "static/a.js") {
+		t.Errorf("newer 分支仍应写原有提示文本，实际: %q", info.PatchDiffInfo())
+	}
+}
+
+// TestResetPatchDiffInfoClearsCounter 「补丁信息」重算时必须把计数和结构化
+// 条目一起归零。只清文本不清的话，换一个补丁包重新匹配，旧条目会混进新面板。
 func TestResetPatchDiffInfoClearsCounter(t *testing.T) {
 	body := []byte("y")
 	app := newNodeWithContent("b.js", "static/b.js", body, false)
@@ -112,5 +188,8 @@ func TestResetPatchDiffInfoClearsCounter(t *testing.T) {
 	}
 	if info.PatchDiffInfo() != "" {
 		t.Errorf("重置后补丁信息应为空，实际: %q", info.PatchDiffInfo())
+	}
+	if got := info.DiffItems(); len(got) != 0 {
+		t.Errorf("重置后 DiffItems() 应为空，实际: %+v", got)
 	}
 }

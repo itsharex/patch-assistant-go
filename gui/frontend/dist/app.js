@@ -393,6 +393,15 @@
       sc.textContent = '= 内容相同';
       sc.title = '仍计一次修改（打包时会重写它），但两边内容完全一致，写回去等于没改';
       name.appendChild(sc);
+    } else if (node.type === 'mod') {
+      /* 真正会被改掉的文件（2026-12-01）：与上面的「= 内容相同」互补 ——
+         一行要么标"内容相同"、要么标"内容不同"，让人在树里就能扫出差异，
+         不用切到下方补丁信息面板。颜色沿用树的 --mod 语义色。 */
+      var dc = document.createElement('span');
+      dc.className = 'tag-changed';
+      dc.textContent = '≠ 内容不同';
+      dc.title = '补丁与这个文件内容不同，打包时会被替换';
+      name.appendChild(dc);
     }
 
     /* 被识别为说明文件的那个节点额外打个文字标签。
@@ -1228,6 +1237,85 @@
     return '';
   }
 
+  /* renderInfoBody 渲染「补丁信息」面板。
+     *
+     * 有结构化 diffItems 时分组显示（2026-12-01）：
+     *   - 「有差异」（changed / newer）置顶展开，逐条列出，蓝色左边框；
+     *   - 「内容相同」默认折叠成一行摘要，点开才看详情 —— 这类条目以前
+     *     刷屏一整页，把真正要看的差异淹没了（用户截图里 10 条全是它）。
+     * 没有 diffItems 时退回原来的纯文本（patchInfoText）：只打开一个包、
+     * 或后端还没跑匹配时，仍要能看到 README 说明。
+     *
+     * 全程用 DOM API 而不是 innerHTML：路径来自压缩包条目名，可能带尖括号。
+     */
+  function renderInfoBody(s) {
+    var host = $('info-body');
+    if (!host) return;
+    var items = s.diffItems || [];
+    if (!items.length) {
+      host.textContent = patchInfoText(s);
+      return;
+    }
+    host.textContent = '';
+
+    var changed = items.filter(function (it) { return it.kind === 'changed' || it.kind === 'newer'; });
+    var same = items.filter(function (it) { return it.kind === 'same'; });
+
+    function addClass(tag, cls, text) {
+      var el = document.createElement(tag);
+      if (cls) el.className = cls;
+      if (text !== undefined) el.textContent = text;
+      return el;
+    }
+
+    // ① 有差异：置顶、展开
+    var diffBox = addClass('div', 'info-group info-diff');
+    diffBox.appendChild(addClass('div', 'info-group-head',
+      '有差异 ' + changed.length + ' 项'));
+    changed.forEach(function (it) {
+      var row = addClass('div', 'info-diff-row');
+      var kind = it.kind === 'newer' ? '时间较新' : '内容不同';
+      row.appendChild(addClass('span', 'info-diff-kind', kind));
+      row.appendChild(addClass('span', 'info-diff-name', baseName(it.appPath)));
+      row.title = '应用：' + it.appPath + '\n补丁：' + it.patchPath;
+      diffBox.appendChild(row);
+    });
+    host.appendChild(diffBox);
+
+    // ② 内容相同：折叠成一行，点开看详情
+    if (same.length) {
+      var sameBox = addClass('div', 'info-group info-same');
+      var toggle = addClass('button', 'info-same-toggle');
+      toggle.type = 'button';
+      toggle.appendChild(addClass('span', 'info-same-caret', '\u25B8'));
+      toggle.appendChild(addClass('span', '', '内容相同 ' + same.length + ' 项（覆盖也不会改变字节）'));
+      var list = addClass('div', 'info-same-list');
+      list.hidden = true;
+      same.forEach(function (it) {
+        var row = addClass('div', 'info-same-row', baseName(it.appPath));
+        row.title = it.appPath;
+        list.appendChild(row);
+      });
+      toggle.addEventListener('click', function () {
+        list.hidden = !list.hidden;
+        toggle.firstChild.textContent = list.hidden ? '\u25B8' : '\u25BE';
+      });
+      sameBox.appendChild(toggle);
+      sameBox.appendChild(list);
+      host.appendChild(sameBox);
+    }
+
+    // ③ README 说明：仍按原样附上（s.diffInfo 那份中文文本不再重复显示 ——
+    //    它列的正是上面这些内容，重复一遍没意义；只保留「说明」部分）
+    var readme = s.readmeText || '';
+    if (!isBlank(readme)) {
+      host.appendChild(addClass('div', 'info-readme-head', '说明：'));
+      host.appendChild(addClass('pre', 'info-readme-body', readme));
+    }
+  }
+
+  // 面板里列全路径会很长，用已有的 baseName 取文件名（完整路径放 title 悬停看）。
+
   function apply(s) {
     if (!s) return;
     // 换包了就把那一侧的展开态清掉 —— 新包的路径跟旧包对不上，
@@ -1295,7 +1383,7 @@
 
     renderTempPatch(s.manualDelList);
 
-    $('info-body').textContent = patchInfoText(s);
+    renderInfoBody(s);
   }
 
   // ------------------------------------------------------------ 确认框

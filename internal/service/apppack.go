@@ -102,18 +102,31 @@ func CreatePatchDiffInfo(appTreeInfo *tree.AppTreeInfo, appNode, patchNode *tree
 		if !appNode.SameContent {
 			appNode.SameContent = true
 			appTreeInfo.IncrSameContent()
+			appTreeInfo.AppendDiffItem(tree.DiffItem{
+				Kind: tree.DiffSame, AppPath: appNode.Path, PatchPath: patchNode.Path,
+			})
 		}
 		appTreeInfo.AppendPatchDiffInfo(i18n.Tr(opts.LangCode, "app.service.app-pack.diff-file-tip.hash",
 			appNode.Path, patchNode.Path))
 		return
 	}
+	// 内容确实不同：这才是"真正会被改掉"的文件，前端要在面板/树上醒目标出。
+	// 原版这一段只有在"应用文件不比补丁旧"时才记一条时间提示；补丁更新的
+	// 正常情况反而什么都不记，面板于是只剩"内容相同"的噪音（2026-12-01 修）。
 	appModifyTime := appNode.ModifyTime()
 	patchModifyTime := patchNode.ModifyTime()
 	if !appModifyTime.IsZero() && !patchModifyTime.IsZero() && !appModifyTime.Before(patchModifyTime) {
 		appTreeInfo.AppendPatchDiffInfo(i18n.Tr(opts.LangCode, "app.service.app-pack.diff-file-tip.time",
 			appNode.Path, formatDateTime(appModifyTime),
 			patchNode.Path, formatDateTime(patchModifyTime)))
+		appTreeInfo.AppendDiffItem(tree.DiffItem{
+			Kind: tree.DiffNewer, AppPath: appNode.Path, PatchPath: patchNode.Path,
+		})
+		return
 	}
+	appTreeInfo.AppendDiffItem(tree.DiffItem{
+		Kind: tree.DiffChanged, AppPath: appNode.Path, PatchPath: patchNode.Path,
+	})
 }
 
 // formatDateTime 按 "yyyy-MM-dd HH:mm:ss" 格式化。
