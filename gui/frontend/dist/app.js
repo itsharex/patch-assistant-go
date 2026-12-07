@@ -116,6 +116,26 @@
     });
   }
 
+  /* 应用包内容摘要（整包 hash + 每个节点的 md5）在后台算（见 Go 侧 apphash.go）。
+     算完后端发 app-hash-ready，这里重拉一次 GetState 把空 md5 换成真值。
+     只处理"当前打开的包"：用户可能已经切到别的包，旧包的结果到货时
+     后端不会回填，前端也不该拿旧结果去刷新界面。纯浏览器走查时没 runtime，跳过。
+
+     ⚠️ 事件兜底：双击启动时长包由 OnStartup 触发后台任务，事件可能在本监听
+     注册之前就发出（Wails 事件不重放）。所以注册后主动拉一次：后端 hash 已好
+     就直接拿到真值；还没好也无妨，之后的事件会再拉一次。 */
+  function initAppHash() {
+    var rt = window.runtime || {};
+    if (!rt.EventsOn) return;
+    rt.EventsOn('app-hash-ready', function (p) {
+      if (!p || !p.ok) return;
+      if (state.appPath && p.path && p.path !== state.appPath) return;
+      call('GetState').then(apply).catch(function () {});
+    });
+    // 注册后补拉一次，覆盖"事件早于监听"的竞态。
+    call('GetState').then(apply).catch(function () {});
+  }
+
   // ------------------------------------------------------------ 树的渲染
 
   /* 展开状态与行索引。
@@ -5839,6 +5859,7 @@ function linesHtml(lines) {
     initDrop();
     initLinks();
     initPatchProgress();
+    initAppHash();
     initWindowControls();
     initContextMenu();
     initContentWin();

@@ -13,14 +13,41 @@ import (
 	"cn.cpoet.patch.assistant/internal/util"
 )
 
-// GetAppTreeInfo 从一个应用包（jar/zip）建树。
+// GetAppTreeInfo 从一个应用包（jar/zip）建树，并同步算好整包 hash。
 //
 // 移植自 Java AppPackService.getTreeNode(File)。
 //
 // 保真提示：根节点是【文件节点】而不是目录节点 —— Java 用 `new FileNode()`
 // 并把 file 指到那个 jar 上，所以 rootNode.isDir() 返回 false。
 // 这一点会影响 GetNodePathByParent 的判断，别"顺手"改成目录节点。
+//
+// 注意：这里**必须**把 hash 算完后才返回 —— 调用方（GUI 的后台加载、CLI、
+// 各单测）都假定拿到手时 md5 / AppPackSign 已经就绪。GUI 想"秒开窗口"
+// 请走 GetAppTreeInfoDeferred + ApplyAppHash 两步，不要改这里。
 func GetAppTreeInfo(filePath string) (*tree.AppTreeInfo, error) {
+	info, err := GetAppTreeInfoDeferred(filePath)
+	if err != nil {
+		return nil, err
+	}
+	hashInfo, err := GetAppHashInfo(filePath)
+	if err != nil {
+		return nil, err
+	}
+	ApplyAppHash(info, filePath, hashInfo)
+	return info, nil
+}
+
+// GetAppTreeInfoDeferred 只建树、**不算任何 md5**（整包与逐节点都不算）。
+//
+// 给 GUI 的"先开窗口、后补摘要"用：读中央目录只要几 KB，毫秒级返回；
+// 真正耗时的整包 md5+sha1 与逐条目 md5 都交给后台 goroutine（见
+// gui/apphash.go）。
+//
+// 注意根节点 md5 这里留空，不再是"占位串"。以前塞 32 个 0 是为了挡
+// toView 里的 GetMd5OrInit 同步读取；现在 toView 改走 appHashMd5，不会
+// 触发读取，空串反而更干净 —— 界面在后台算完前那一列是空的，不会像
+// 占位串那样显示成一排 0 误导用户。
+func GetAppTreeInfoDeferred(filePath string) (*tree.AppTreeInfo, error) {
 	info, err := os.Stat(filePath)
 	if err != nil {
 		return nil, err
@@ -33,25 +60,9 @@ func GetAppTreeInfo(filePath string) (*tree.AppTreeInfo, error) {
 	rootNode := tree.NewFile(filepath.Base(filePath), filePath, info.Size(), info.ModTime(),
 		&tree.FileSource{Path: filePath}, false)
 	rootNode.Type = constant.TreeNodeTypeRoot
+	// md5 留空：toView 已不再调 GetMd5OrInit，不会触发同步读取。
+	rootNode.SetSize(info.Size())
 	treeInfo.SetRootNode(rootNode)
-
-	f, err := os.Open(filePath)
-	if err != nil {
-		return nil, err
-	}
-
-	hashInfo, err := util.GetHashInfo(f)
-	_ = f.Close()
-	if err != nil {
-		return nil, err
-	}
-	rootNode.SetSize(int64(hashInfo.Length))
-	rootNode.SetMd5(hashInfo.Md5)
-	treeInfo.SetAppPackSign(&model.AppPackSign{
-		Md5:  hashInfo.Md5,
-		Sha1: hashInfo.Sha1,
-		Path: filePath,
-	})
 
 	/* ⚠️ 这里**不能**用 BuildZipTreeFromReader（那是 `io.ReadAll`）：
 	   它会把整个包读进内存并钉住整棵树的寿命。用户 2026-10-26 报障
@@ -69,6 +80,39 @@ func GetAppTreeInfo(filePath string) (*tree.AppTreeInfo, error) {
 		rootNode.AddChild(child)
 	}
 	return treeInfo, nil
+}
+
+// GetAppHashInfo 流式计算整包的 长度 + md5 + sha1。
+//
+// 从 GetAppTreeInfo 里拆出来的纯计算函数（无共享状态），可以在后台
+// goroutine 里安全地调用。结果由调用方通过 ApplyAppHash 回填。
+func GetAppHashInfo(filePath string) (util.HashResult, error) {
+	f, err := os.Open(util.ToPlatformPath(filePath))
+	if err != nil {
+		return util.HashResult{}, err
+	}
+	defer f.Close()
+	return util.GetHashInfo(f)
+}
+
+// ApplyAppHash 把算好的整包 hash 回填到树上（md5 / size / 包签名）。
+//
+// 调用方必须保证此时没有别的 goroutine 在读这棵树 —— GUI 侧只在
+// GetState / RunPatch 的绑定调用线程里回填，后台 goroutine 不碰树。
+func ApplyAppHash(info *tree.AppTreeInfo, filePath string, h util.HashResult) {
+	if info == nil {
+		return
+	}
+	filePath = util.ToPlatformPath(filePath)
+	if root := info.RootNode(); root != nil {
+		root.SetSize(int64(h.Length))
+		root.SetMd5(h.Md5)
+	}
+	info.SetAppPackSign(&model.AppPackSign{
+		Md5:  h.Md5,
+		Sha1: h.Sha1,
+		Path: filePath,
+	})
 }
 
 // CreatePatchDiffInfo 记录"补丁文件与应用文件其实没变化"的提示。

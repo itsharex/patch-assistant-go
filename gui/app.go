@@ -155,6 +155,12 @@ type App struct {
 	// 的竞态——见 §五 第 49→50 项。sync.Once.Do 的语义正是"做且仅做一次、
 	// 并发调用方都等到做完"，天然消除该竞态。
 	startupOnce sync.Once
+
+	// appHashMu 保护 appHash 的替换与 job.applied 回填标志。
+	// 不保护树本身 —— 整包 hash 的回填只发生在绑定线程里（state/RunPatch），
+	// 后台 goroutine 只写 job 自己的字段，不碰树（见 apphash.go）。
+	appHashMu sync.Mutex
+	appHash   *appHashJob
 }
 
 // NewApp 创建绑定对象，设置项取 PatchConf 的文档默认值。
@@ -572,7 +578,12 @@ func (a *App) PickSavePath(defaultName string) (string, error) {
 // `APP_TREE_REFRESHING → totalInfo::cleanTotal` 那个处理器。
 // 不清的话上一份包的计数会带到这一份上。
 func (a *App) OpenAppPack(path string) (*State, error) {
-	info, err := service.GetAppTreeInfo(path)
+	// 只建树、不算整包 hash：读 zip 中央目录是毫秒级，窗口/树先出来。
+	// 最贵的整包 md5+sha1 交给后台 goroutine（见 apphash.go），算完后
+	// 发 app-hash-ready 让前端重拉一次状态；打补丁前由 waitAppHash 兜底等待。
+	//
+	// 注意不能图省事改回 GetAppTreeInfo —— 那个是 CLI 与测试用的同步版本。
+	info, err := service.GetAppTreeInfoDeferred(path)
 	if err != nil {
 		return nil, fmt.Errorf("读取应用包失败: %w", err)
 	}
@@ -583,6 +594,7 @@ func (a *App) OpenAppPack(path string) (*State, error) {
 	// 放在 refresh() 之前：新树刚建好、补丁还没匹配，节点状态干净，
 	// 正是复现删除动作的时机。
 	a.reapplyManualDel()
+	a.startAppHash(info, path)
 	return a.refresh()
 }
 
@@ -3463,6 +3475,9 @@ func (a *App) RunPatch(outPath string) (*PatchResult, error) {
 	if a.appTreeInfo == nil {
 		return nil, fmt.Errorf("还没有打开应用包")
 	}
+	// 包签名（OriginAppMd5/Sha1/Size）会写进产物，必须等后台 hash 就绪。
+	// 绝大多数场景此时早已算完，这里立即返回；仅在极快点击时才会短暂阻塞。
+	a.waitAppHash()
 
 	target := outPath
 	if util.IsBlank(target) {
@@ -3536,6 +3551,10 @@ func (a *App) defaultOutputPath() string {
 // 统计一律取自 a.total（会话级唯一实例），不从参数传 —— 早期版本让调用方
 // 传 total，结果传 nil 的那些调用点会静默地回一份全 0 的统计。
 func (a *App) state() *State {
+	// 后台 hash 若已算完，先回填真 md5 / 包签名，再序列化给前端。
+	// 回填只在绑定线程里做，非阻塞 —— hash 还没好就用占位值出状态，
+	// 前端收到 app-hash-ready 后会再拉一次拿到真值。
+	a.applyAppHash()
 	// 菜单要按它决定「恢复原状」出不出现，逐节点判断太贵，先算一次（见字段注释）
 	a.manualDelPendingNow = a.appTreeInfo != nil && a.manualDelPending()
 	s := &State{
@@ -3717,7 +3736,10 @@ func (a *App) toView(n *tree.Node, parent *tree.Node) *NodeView {
 		Size:     n.Size,
 		Type:     typeName(n.Type),
 		ModTime:  formatTime(n.ModifyTime()),
-		Md5:      n.GetMd5OrInit(),
+		// 关键：不能调 n.GetMd5OrInit() —— md5 未算时它会同步解压整包，
+		// 实测 30MB 包就要 ~900ms（几百 MB 的 fat jar 就是"加载半天"）。
+		// 改读后台预算的结果，没有就返回空串，永不触发读取。
+		Md5:      a.appHashMd5(n),
 		Compress: isCompressNode(n),
 		Icon:     iconName(n),
 		Mapped:   n.MappedNode != nil,

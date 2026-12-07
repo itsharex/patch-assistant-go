@@ -2558,6 +2558,9 @@ func TestNodeViewCarriesMd5(t *testing.T) {
 	if _, err := app.OpenAppPack(fixture(t, "app.jar")); err != nil {
 		t.Fatalf("打开应用包失败: %v", err)
 	}
+	// md5 现在由后台批量算（见 apphash.go），先等它就绪再取状态。
+	// 这同时钉住"后台算完后 toView 能读到真值"这条链路。
+	app.waitAppHash()
 	s := app.GetState()
 
 	// 文件节点应当有非空 MD5

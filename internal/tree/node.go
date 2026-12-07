@@ -528,6 +528,44 @@ func (n *Node) GetMd5OrInit() string {
 	return n.Md5
 }
 
+// DigestReadOnly 流式算出 md5 与大小，但**不写回节点**。
+//
+// 与 ConsumeBytes 的区别：ConsumeBytes 会把结果写进 n.Md5 / n.Size（供
+// GetMd5OrInit 按需惰性计算用），而本方法只算不改。它给"后台批量预热 md5"
+// 用 —— 后台 goroutine 遍历整棵树把 md5 算好存进独立结构，不碰节点，
+// 避免与前端 state()/toView 的读发生数据竞争；真正回填在绑定线程里做。
+//
+// 目录 / 无内容来源的节点返回空 md5 与当前 Size（对应 ConsumeBytes 的
+// dir/source==nil 早退口径）。
+func (n *Node) DigestReadOnly() (md5Str string, size int64, err error) {
+	if n.dir || n.source == nil {
+		return "", n.Size, nil
+	}
+	rc, err := n.source.Open()
+	if err != nil {
+		return "", n.Size, err
+	}
+	defer rc.Close()
+
+	digest := md5.New()
+	buf := make([]byte, 32*1024)
+	var total int64
+	for {
+		read, e := rc.Read(buf)
+		if read > 0 {
+			total += int64(read)
+			digest.Write(buf[:read])
+		}
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			return "", n.Size, e
+		}
+	}
+	return hex.EncodeToString(digest.Sum(nil)), total, nil
+}
+
 // FindChildByName 按名称查找直接子节点，未找到返回 nil。
 func (n *Node) FindChildByName(name string) *Node {
 	for _, c := range n.Children {
