@@ -1210,11 +1210,11 @@ body.resizing { user-select: none; }
 }
 .dropfile-list {
   list-style: none;
-  margin: 3px 0 0;
+  margin: 5px 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 7px;
 }
 /* 一行一个文件：名字（粗）+ 体积 + 所在目录（淡、可省略，完整路径在 title 上）。
    目录放右边、允许被吃掉前半段也无所谓 —— 真正用来认文件的是名字。 */
@@ -1223,6 +1223,7 @@ body.resizing { user-select: none; }
   align-items: baseline;
   gap: 8px;
   min-width: 0;
+  padding: 2px 0;
   font-size: 12px;
   line-height: 1.6;
   /* 这条记录可以直接拖到左侧应用树上（见 app.js 的 initListDrag），
