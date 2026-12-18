@@ -47,8 +47,20 @@ type appHashJob struct {
 	// 换包会整体换 info，旧 job 直接作废，不会串到新树上。
 	nodes map[*tree.Node]string
 
+	// walkNodes 是【同步】抓好的节点指针快照（见 startAppHash）。
+	// 后台 goroutine 只读这份快照、绝不遍历 Children，因此与前端的
+	// ExpandNode/DeleteAppNode 等任何改树操作都不可能撞车。
+	walkNodes []*tree.Node
+
 	err     error
 	applied bool
+
+	// emit 在 job 创建时【同步】从 appHashEmitHook 捕获。
+	// 不能在 goroutine 里现读那个全局变量：单测会在测试结束时把它换回原值
+	// （Cleanup），而上一次的后台 goroutine 可能还没跑到发事件那一步 ——
+	// 两边一个写全局、一个读全局，-race 必报。捕获到 job 里后，goroutine
+	// 只读自己这份不可变引用，彻底断开与全局变量的竞争。
+	emit func(context.Context, appHashPayload)
 }
 
 // appHashEmitHook 抽出真正的"发事件"那一步，便于单测替换成计数桩。
@@ -65,11 +77,21 @@ var appHashEmitHook = func(ctx context.Context, p appHashPayload) {
 // 指向新树之后。旧包的任务会被新 job 覆盖；旧 goroutine 到货时因为
 // job.info 不再等于 a.appTreeInfo，回填会被跳过（见 applyAppHash）。
 func (a *App) startAppHash(info *tree.AppTreeInfo, path string) {
+	// 节点指针快照在【同步路径】上抓：此刻刚建完树、还没返回给前端，
+	// 不可能有 ExpandNode / DeleteAppNode 在改树，遍历 Children 天然安全。
+	// 若放到后台 goroutine 里遍历，就会与那些改树操作抢 Children。
+	var walkNodes []*tree.Node
+	if root := info.RootNode(); root != nil {
+		collectNodePtrs(root, &walkNodes)
+	}
+
 	job := &appHashJob{
-		done:  make(chan struct{}),
-		info:  info,
-		path:  path,
-		nodes: make(map[*tree.Node]string),
+		done:      make(chan struct{}),
+		info:      info,
+		path:      path,
+		nodes:     make(map[*tree.Node]string),
+		walkNodes: walkNodes,
+		emit:      appHashEmitHook, // 同步捕获，避免后台 goroutine 读可变全局
 	}
 	a.appHashMu.Lock()
 	a.appHash = job
@@ -80,10 +102,18 @@ func (a *App) startAppHash(info *tree.AppTreeInfo, path string) {
 		rootHash, err := service.GetAppHashInfo(path)
 
 		// 2) 逐节点 md5：原本 toView 同步做的那一大坨，现在搬到后台。
-		//    用 DigestReadOnly 只算不写，避免与前端读取竞争。
-		md5s := make(map[*tree.Node]string)
-		if root := info.RootNode(); root != nil {
-			collectNodeMd5(root, md5s)
+		//    用 DigestReadOnly 只算不写。遍历 Children 已在上面同步完成，
+		//    这里只按快照算 md5（慢，要解压 zip 条目），完全不碰树结构，
+		//    所以既不会阻塞界面、也不会和前端改树操作撞车。
+		md5s := make(map[*tree.Node]string, len(job.walkNodes))
+		for _, n := range job.walkNodes {
+			// 根节点自身跳过（md5 由整包 hash 负责，别把几百 MB 再读一遍）。
+			if tree.IsRootNode(n) {
+				continue
+			}
+			if md5, _, e := n.DigestReadOnly(); e == nil && md5 != "" {
+				md5s[n] = md5
+			}
 		}
 
 		job.root = rootHash
@@ -91,7 +121,7 @@ func (a *App) startAppHash(info *tree.AppTreeInfo, path string) {
 		job.err = err
 		close(job.done) // 上面三笔写入由此对所有接收方可见
 
-		appHashEmitHook(a.ctx, appHashPayload{
+		job.emit(a.ctx, appHashPayload{
 			Path: path,
 			OK:   err == nil,
 			Md5:  rootHash.Md5,
@@ -99,24 +129,18 @@ func (a *App) startAppHash(info *tree.AppTreeInfo, path string) {
 	}()
 }
 
-// collectNodeMd5 遍历整棵树，把每个文件节点的 md5 算好存进 out。
+// collectNodePtrs 在持 treeMu 的前提下遍历整棵树，只把节点指针收进 out。
 //
-// 根节点（source 指向整包本身）跳过 —— 它的 md5 由整包 hash 负责，
-// 免得把同一份几百 MB 文件再读一遍。目录节点 DigestReadOnly 返回空串，
-// 不入 map（前端本就不显示目录 md5）。
-func collectNodeMd5(n *tree.Node, out map[*tree.Node]string) {
+// 刻意【只做指针游走、不读内容不算 md5】：这一步快（纯内存），可以安全地在
+// 锁内跑；真正慢的 DigestReadOnly 放到锁外做（见 startAppHash）。这样既避开
+// 与 ExpandNode 写 Children 的竞态，又不会因为摘要把界面卡住。
+func collectNodePtrs(n *tree.Node, out *[]*tree.Node) {
 	if n == nil {
 		return
 	}
-	// 根节点自身跳过（它的 md5 由整包 hash 负责），但**必须继续递归子节点**
-	// —— 之前在这里直接 return，导致整棵树一个节点都没算。
-	if !tree.IsRootNode(n) {
-		if md5, _, err := n.DigestReadOnly(); err == nil && md5 != "" {
-			out[n] = md5
-		}
-	}
+	*out = append(*out, n)
 	for _, child := range n.Children {
-		collectNodeMd5(child, out)
+		collectNodePtrs(child, out)
 	}
 }
 

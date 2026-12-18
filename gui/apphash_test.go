@@ -27,21 +27,53 @@ func apphashFixture(t *testing.T) (string, string) {
 	return path, h.Md5
 }
 
-// stubAppHashEvents 把事件钩子换成计数桩，测试结束自动还原。
-func stubAppHashEvents(t *testing.T) *[]appHashPayload {
-	t.Helper()
-	var (
-		mu   sync.Mutex
-		got  []appHashPayload
-		orig = appHashEmitHook
-	)
-	appHashEmitHook = func(_ context.Context, p appHashPayload) {
-		mu.Lock()
-		got = append(got, p)
-		mu.Unlock()
+// hashEventSink 是线程安全的事件桩。
+//
+// 为什么不能像以前那样直接返回 *[]appHashPayload：事件钩子在 close(done)
+// 【之后】才调用（见 startAppHash），而 waitAppHash() 只等 done —— 它可能先
+// 返回，测试就去读那张还在被后台 goroutine append 的切片，-race 必报。
+// 这里用 mutex 保护读写，并用 ch 通知"到了一条"，让测试能等到事件真的到货。
+type hashEventSink struct {
+	mu  sync.Mutex
+	got []appHashPayload
+	ch  chan struct{}
+}
+
+func (s *hashEventSink) add(p appHashPayload) {
+	s.mu.Lock()
+	s.got = append(s.got, p)
+	s.mu.Unlock()
+	select {
+	case s.ch <- struct{}{}:
+	default:
 	}
+}
+
+// wait 等到至少 n 条事件（或超时），返回当前快照的副本。
+func (s *hashEventSink) wait(n int, d time.Duration) []appHashPayload {
+	deadline := time.Now().Add(d)
+	for {
+		s.mu.Lock()
+		snap := append([]appHashPayload(nil), s.got...)
+		s.mu.Unlock()
+		if len(snap) >= n || time.Now().After(deadline) {
+			return snap
+		}
+		select {
+		case <-s.ch:
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// stubAppHashEvents 把事件钩子换成计数桩，测试结束自动还原。
+func stubAppHashEvents(t *testing.T) *hashEventSink {
+	t.Helper()
+	s := &hashEventSink{ch: make(chan struct{}, 16)}
+	orig := appHashEmitHook
+	appHashEmitHook = func(_ context.Context, p appHashPayload) { s.add(p) }
 	t.Cleanup(func() { appHashEmitHook = orig })
-	return &got
+	return s
 }
 
 // 核心回归：Deferred 建树后立刻 state()，不能触发任何整包/逐节点读取。
@@ -236,7 +268,9 @@ func TestAppHashEventPayload(t *testing.T) {
 	}
 	app.waitAppHash()
 
-	snapshot := *got
+	// 事件在 close(done) 之后才发，waitAppHash 只等 done —— 用 sink.wait
+	// 等事件真正到货，避免读到正在 append 的切片（race）。
+	snapshot := got.wait(1, 2*time.Second)
 	if len(snapshot) != 1 {
 		t.Fatalf("应发 1 次事件，得到 %d 次", len(snapshot))
 	}

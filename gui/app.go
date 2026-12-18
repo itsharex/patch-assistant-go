@@ -161,6 +161,21 @@ type App struct {
 	// 后台 goroutine 只写 job 自己的字段，不碰树（见 apphash.go）。
 	appHashMu sync.Mutex
 	appHash   *appHashJob
+
+	// treeMu 串行化"树结构读写"：写方是 ExpandNode 惰性展开（AddChild 写
+	// Children），读方是 state() → toView/displayChildren/packStats 遍历 Children。
+	//
+	// 为什么只锁这两个入口就够：所有 Children 的遍历都从 state() 或 ExpandNode()
+	// 进去（toView 只在它们俩里调；displayChildren/collectMappedLinks 由 state 调）。
+	// 而 ExpandNode 不调 state()、state 也不调 ExpandNode，所以这把锁不会自死锁。
+	// 其它绑定方法在改完树后调 state() 收尾 —— 它们拿不到锁、也不该拿（会与
+	// 自己的 state() 调用打架）；它们各自是单一前端动作的串行步骤。
+	//
+	// 竞态来源：Wails 每个绑定调用各跑一个 goroutine。前端 apply 后恢复展开态
+	// 会连发多个 ExpandNode，同时可能还有一次 GetState 在序列化整棵树 —— 两边
+	// 一个写 Children、一个读 Children，曾导致 "展开 X 失败（内容不是有效的
+	// 压缩包）" 误报（BuildChildrenWithCompress 的 false 二义性）与视图错乱。
+	treeMu sync.Mutex
 }
 
 // NewApp 创建绑定对象，设置项取 PatchConf 的文档默认值。
@@ -3241,6 +3256,11 @@ func isCompressNode(n *tree.Node) bool {
 //
 // 返回的是该节点【整个子树】的视图，前端直接替换掉原来那一行下面的容器即可。
 func (a *App) ExpandNode(side, path string) (*NodeView, error) {
+	// 与 state() 互斥：这里会写 Children（AddChild），而 state→toView 会读
+	// Children。前端 apply 后恢复展开态时二者可能并发，不锁就是数据竞争。
+	a.treeMu.Lock()
+	defer a.treeMu.Unlock()
+
 	root, isPatch, err := a.treeRoot(side)
 	if err != nil {
 		return nil, err
@@ -3252,11 +3272,19 @@ func (a *App) ExpandNode(side, path string) (*NodeView, error) {
 	if !isCompressNode(n) {
 		return nil, fmt.Errorf("%s 不是压缩包，无法展开", n.Name)
 	}
-	// Children == nil 才需要展开。已经展开过的（比如匹配阶段下探进去并
-	// 保留下来的 jar）直接返回现状 —— 对应 Java buildChildrenWithCompress
-	// 里 `if (node.getChildren() != null) return false;` 的效果。
+	// BuildChildrenWithCompress 的 bool == false 原本有【二义性】：既可能是
+	// "真失败"，也可能是"并发下别人已经把子级建好了"。后者被当成前者，就
+	// 会把一次成功的展开误报成"内容不是有效的压缩包"（用户实测踩过）。
+	//
+	// 现在这段在 treeMu 保护下串行执行，别人不可能并发把 Children 建好 ——
+	// bool 因此不再有第二种含义。但为了防御未来有人拿掉锁，仍以"bool 与
+	// Children 双失败"作为报错条件：
+	//   - 有效但空的 zip：bool=true, Children 仍 nil → 不报错（正确）；
+	//   - 真失败：bool=false 且 Children 仍 nil → 报错；
+	//   - 万一并发已建好：bool=false 但 Children 非空 → 不报错。
 	if n.Children == nil {
-		if !service.BuildChildrenWithCompress(n, isPatch) {
+		ok := service.BuildChildrenWithCompress(n, isPatch)
+		if !ok && n.Children == nil {
 			return nil, fmt.Errorf("展开 %s 失败（内容不是有效的压缩包）", n.Name)
 		}
 	}
@@ -3551,6 +3579,13 @@ func (a *App) defaultOutputPath() string {
 // 统计一律取自 a.total（会话级唯一实例），不从参数传 —— 早期版本让调用方
 // 传 total，结果传 nil 的那些调用点会静默地回一份全 0 的统计。
 func (a *App) state() *State {
+	// 与 ExpandNode 互斥：toView/displayChildren/packStats 都会遍历 Children，
+	// 而 ExpandNode 会写 Children。前端一次动作里可能既取状态又恢复展开态，
+	// 两边分属不同 goroutine —— 不锁就是数据竞争（实测会把成功的展开误报成
+	// "内容不是有效的压缩包"）。详见 App.treeMu 字段注释。
+	a.treeMu.Lock()
+	defer a.treeMu.Unlock()
+
 	// 后台 hash 若已算完，先回填真 md5 / 包签名，再序列化给前端。
 	// 回填只在绑定线程里做，非阻塞 —— hash 还没好就用占位值出状态，
 	// 前端收到 app-hash-ready 后会再拉一次拿到真值。
