@@ -2082,6 +2082,9 @@
      又长又难认，说"已应用：xxl-job-core-3.6.0.jar"就够了。 */
   var dragFromTreeName = '';
 
+  /* 拖放结束后浏览器可能在源元素上补一次 click（树行拖出到系统、右侧记录
+     拖到应用树都会遇到）。吞掉这一下，免得"拖出去/拖过去"被误当成"点这条
+     去定位"。 */
   var dragOutGuardUntil = 0;
 
   /* 拖出到资源管理器 / 桌面。
@@ -2131,6 +2134,37 @@
     if (hit) renderDropFile();
   }
 
+  /* locateDroppedFile 单击右侧「拖入的文件」某一条时，去应用树里定位并高亮
+     它当初替换/加入到的那个文件。
+
+     target 是替换成功那一刻记下的**包内路径**（markDropFile 存的 DropResult.path）。
+     这个字段以前只写不读 —— 用户盯着右侧这条记录点一下，界面毫无反应，
+     看起来就是"关联不到 jar 里的文件"。重新加载包也不影响：那条记录是前端
+     状态、reload 不清它，而 target 指向的包内路径重读后仍在。
+
+     没定位过的记录（未定位/匹配到多处还没选）target 为空 —— 这时按文件名
+     反查一次：唯一命中就定位过去，多处命中就把用户引到「补丁信息」清单
+     （那儿才有逐条确认的入口），不擅自挑一个。 */
+  function locateDroppedFile(f) {
+    if (!f) return;
+    var name = baseName(f.path);
+    if (f.target) {
+      revealByPath('app', f.target).then(function (ok) {
+        if (!ok) toast('没能定位到「' + name + '」，可能包已重新加载，请重新打开', true);
+      });
+      return;
+    }
+    call('FindAppCandidates', name).then(function (cs) {
+      if (!cs || !cs.length) {
+        toast('「' + name + '」还没替换到应用包里，也没有同名文件', true);
+      } else if (cs.length === 1) {
+        revealByPath('app', cs[0].path);
+      } else {
+        toast('「' + name + '」有 ' + cs.length + ' 处同名，见下方「补丁信息」逐条确认', true);
+      }
+    }).catch(function (e) { toast(errText(e), true); });
+  }
+
   /* setDropFileMeta 用后端回来的体积 / md5 补上。按路径对齐 —— 后端 Items 的
      顺序与拖入顺序一致，但按路径匹配更稳（将来乱序也不会错位）。
 
@@ -2174,10 +2208,22 @@
       li.draggable = true;
       li.addEventListener('dragstart', function (e) {
         dragFromListPath = f.path;
+        /* 拖动完松手时浏览器可能在源行上补一次 click；吞掉它，免得"拖去
+           应用树"顺带触发一次"定位到目标"（见下方 window 级 click 守卫）。 */
+        dragOutGuardUntil = Date.now() + 1000;
         if (e.dataTransfer) {
           e.dataTransfer.effectAllowed = 'copy';
           try { e.dataTransfer.setData('text/plain', f.path); } catch (err) {}
         }
+      });
+
+      /* 单击这条记录 → 到应用树里定位并高亮它替换/加入到的那个文件。
+         target 是替换成功时 markDropFile 记下的包内路径（见 app.js 的
+         markDropFile / 后端 DropResult.path）。以前这个字段只写不读 ——
+         用户点了右边这个文件，界面毫无反应，看起来就是"关联不到 jar 文件"。
+         重新加载包也不影响：target 是包内路径，重读后原文件还在那个位置。 */
+      li.addEventListener('click', function () {
+        locateDroppedFile(f);
       });
 
       var n = document.createElement('span');
@@ -2302,6 +2348,10 @@
           fileName: it.fileName || '',
           srcPath: it.srcPath || '',
           srcSize: it.srcSize || 0,
+          /* 后端每个 item 都下发 SrcMd5（见 DropItem.SrcMd5）。少带这一个字段，
+             候选行的「内容相同」标签和 pendingApply 的空操作拦截就永远不生效 ——
+             用户会以为替换成功了，其实节点一个字节都没变。 */
+          srcMd5: it.srcMd5 || '',
           candidates: it.candidates || [],
           placeholders: it.placeholders || [],
           scanNote: it.scanNote || ''
@@ -2312,6 +2362,7 @@
       fileName: (r && r.fileName) || '',
       srcPath: (r && r.srcPath) || '',
       srcSize: (r && r.srcSize) || 0,
+      srcMd5: (r && r.srcMd5) || '',
       candidates: (r && r.candidates) || [],
       placeholders: (r && r.placeholders) || [],
       scanNote: (r && r.scanNote) || ''
@@ -2328,7 +2379,10 @@
     if (!box || !list) return;
 
     var items = pendingItems(r);
-    pending = { items: items, sel: null };
+    /* multi 记下来：一组处理完后清单会缩水（可能从 2 组变 1 组），
+       刷新文案时仍按最初的多文件模式显示分组，不能中途变回单文件样式。
+       doneCount 用来告诉用户已经处理掉几组。 */
+    pending = { items: items, sel: null, multi: false, doneCount: 0 };
 
     var total = 0, phTotal = 0, missCount = 0;
     items.forEach(function (it) {
@@ -2337,6 +2391,7 @@
       if (!it.candidates.length && !it.placeholders.length) missCount++;
     });
     var multi = items.length > 1;
+    pending.multi = multi;
     var one = items[0];
     var srcSize = one.srcSize > 0 ? '拖入 ' + humanSize(one.srcSize) + ' · ' : '';
 
@@ -2372,9 +2427,25 @@
        命中为 0 的组也要出现 —— "这个没找到"本身就是用户最需要的信息。
        单文件时不画分组行（标题里已经点名了），省一行高度。 */
     items.forEach(function (it) {
-      if (multi) list.appendChild(pendingGroup(it));
-      it.candidates.forEach(function (c) { list.appendChild(pendingRow(c, false, it)); });
-      it.placeholders.forEach(function (c) { list.appendChild(pendingRow(c, true, it)); });
+      /* 把这一组画出来的行记在 it._els 上：替换成功后只摘掉这几行，
+         其余拖入文件继续留在清单里（以前是无条件 clearPending 全清，
+         一次拖两个就永远只剩第一个能替换）。 */
+      it._els = [];
+      if (multi) {
+        var g = pendingGroup(it);
+        it._els.push(g);
+        list.appendChild(g);
+      }
+      it.candidates.forEach(function (c) {
+        var row = pendingRow(c, false, it);
+        it._els.push(row);
+        list.appendChild(row);
+      });
+      it.placeholders.forEach(function (c) {
+        var row = pendingRow(c, true, it);
+        it._els.push(row);
+        list.appendChild(row);
+      });
     });
 
     $('pending-ok').disabled = true;    // 没选中就不能替换：先看，再动手
@@ -2552,6 +2623,71 @@
     return null;
   }
 
+  /* refreshPendingMeta 在一组处理完后重算标题 / 提示 / 角标 / 面板高度。
+     只在清单缩水时调用，初始渲染仍走 showPending 里那套细致文案 ——
+     这里不必逐字复原，重点是数字别停在旧值、剩余项继续可用。 */
+  function refreshPendingMeta() {
+    if (!pending || !pending.items.length) return;
+    var total = 0, phTotal = 0, miss = 0;
+    pending.items.forEach(function (it) {
+      total += it.candidates.length;
+      phTotal += it.placeholders.length;
+      if (!it.candidates.length && !it.placeholders.length) miss++;
+    });
+    var left = pending.items.length;
+    $('pending-title').textContent = pending.multi
+      ? '已处理 ' + pending.doneCount + ' 个，还剩 ' + left + ' 个文件（' + total + ' 处待替换）'
+      : '「' + pending.items[0].fileName + '」匹配到 ' + total + ' 处';
+    $('pending-hint').textContent = '接着点剩余的一行在应用树里定位查看，确认无误再替换；' +
+      '每行用的是它自己那个文件';
+    var badge = $('info-badge');
+    if (badge) {
+      badge.textContent = total ? '待替换 ' + total + ' 处'
+        : (miss ? '还有 ' + miss + ' 个没匹配' : '已处理完');
+      badge.hidden = false;
+      badge.classList.toggle('is-miss', total === 0);
+    }
+    document.body.classList.toggle('pending-tall', total > 0 || phTotal > 1);
+    linksSchedule();
+  }
+
+  /* pendingRemoveDone 把"已经处理掉"的那一组从清单里摘掉，不碰其余组。
+     srcPath 是拖入文件的磁盘路径，一组只有一份内容，按它定位最稳。
+
+     返回 true 表示清单里还有剩余项（调用方不用再管当前项的定位，
+     因为下面会自动选下一组、并把树滚过去）；false 表示清单已清空。 */
+  function pendingRemoveDone(srcPath) {
+    if (!pending) return false;
+    var i = 0;
+    for (; i < pending.items.length; i++) {
+      if (pending.items[i].srcPath === srcPath) break;
+    }
+    if (i >= pending.items.length) return false;   // 没找到就别动，免得误清
+
+    var done = pending.items[i];
+    pending.items.splice(i, 1);
+    (done._els || []).forEach(function (el) {
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    });
+    pending.doneCount++;
+    if (pending.sel && pending.sel.srcPath === srcPath) pending.sel = null;
+    $('pending-ok').disabled = true;
+    setPathNote('');
+
+    if (!pending.items.length) { clearPending(); return false; }
+
+    refreshPendingMeta();
+    /* 自动选中下一组的第一个真实候选。占位行（补丁新增的位置）不能替换，
+       跳过；整组都没候选的就让它在清单里继续显示，等用户自己处理。 */
+    var next = null;
+    for (var k = 0; k < pending.items.length && !next; k++) {
+      var cs = pending.items[k].candidates;
+      if (cs && cs.length) next = { item: pending.items[k], path: cs[0].path };
+    }
+    if (next) pendingSelect(next.item, next.path);
+    return true;
+  }
+
   /* pendingApply 真正替换。走到这里说明用户已经在树上确认过那一项了。 */
   function pendingApply() {
     if (!pending || !pending.sel) return;
@@ -2569,10 +2705,11 @@
        拿不到任一侧就照常替换：宁可多换一次，也不能因为"算不出来"把文件丢掉。 */
     var cand = pendingCandidateOf(sel.path);
     if (cand && cand.md5 && sel.srcMd5 && cand.md5 === sel.srcMd5) {
-      clearPending();
       markDropFile('same', sel.srcPath, sel.path);
       toast('「' + sel.fileName + '」与 ' + sel.path + ' 内容完全相同，未做改动');
-      revealByPath('app', sel.path);
+      /* 只摘掉这一组，其余文件继续可替换；全处理完了才收面板。
+         有下一组时它会被自动选中并定位，没有就留在当前这一处。 */
+      if (!pendingRemoveDone(sel.srcPath)) revealByPath('app', sel.path);
       return;
     }
     busy(true, '正在替换…');
@@ -2581,12 +2718,11 @@
         busy(false, '');
         if (!s) return;
         apply(s);
-        clearPending();
         /* 这条拖入文件既然已经替换成功，把状态从「未定位」翻成「已替换」——
            否则面板里它一直挂着"未定位"，用户会以为它没生效、甚至以为会漏出去。 */
         markDropFile('replaced', sel.srcPath, sel.path);
         toast('已用「' + sel.fileName + '」替换 ' + sel.path);
-        revealByPath('app', sel.path);    // 替换完仍然把它留在视野里
+        if (!pendingRemoveDone(sel.srcPath)) revealByPath('app', sel.path);
       })
       .catch(function (e) { busy(false, ''); toast(errText(e), true); });
   }

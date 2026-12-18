@@ -214,6 +214,37 @@ func TestDiffPanelGroupsStructuredItems(t *testing.T) {
 	}
 }
 
+// TestDroppedFileRowClickLocates 钉住右侧「拖入的文件」清单的点击定位。
+//
+// 真实报障：替换两个文件后重新加载 jar，点右侧那两条记录，界面毫无反应，
+// 看起来就是"关联不到 jar 里的文件"。根因是 markDropFile 把目标包内路径
+// 写进 f.target 却从没人读 —— 清单行只有 dragstart、没有 click 处理。
+//
+// 这里盯三件事：行上绑了 click、点它会走 locateDroppedFile、后者用 f.target
+// 去应用树里定位（没定位过的再用文件名反查兜底）。删任何一处都会让点击
+// 重新变成哑的，而语法/ID 检查都发现不了。
+func TestDroppedFileRowClickLocates(t *testing.T) {
+	// app.js 是 CRLF（新插入的行可能是 LF），统一成 LF 再做多行匹配。
+	js := strings.ReplaceAll(readFrontend(t, "app.js"), "\r\n", "\n")
+	for _, c := range []struct {
+		want string
+		why  string
+	}{
+		{"function locateDroppedFile(f) {", "缺少点击定位的实现函数"},
+		{"li.addEventListener('click', function () {\n        locateDroppedFile(f);", "拖入文件行没绑 click → 点了没反应"},
+		{"revealByPath('app', f.target)", "没有用记住的目标路径去应用树定位"},
+		{"call('FindAppCandidates', name)", "未定位的记录没有按文件名反查兜底"},
+	} {
+		if !strings.Contains(js, c.want) {
+			t.Errorf("app.js 里缺少 `%s`：%s", c.want, c.why)
+		}
+	}
+	// f.target 必须被读：以前它只写不读正是这次的 bug，别再退化回去。
+	if strings.Count(js, "f.target") < 2 {
+		t.Errorf("f.target 只在 %d 处出现，期望至少 2 处（写入 + 读取）：目标路径没被用上", strings.Count(js, "f.target"))
+	}
+}
+
 // TestStateExposesDiffItemsToFrontend 盯住后端到前端的数据契约：
 // State 要把 AppTreeInfo 的结构化条目序列化成 diffItems[kind/appPath/patchPath]。
 func TestStateExposesDiffItemsToFrontend(t *testing.T) {
